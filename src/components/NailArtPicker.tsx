@@ -73,6 +73,7 @@ export interface NailAssignment {
   profile?: NailTextureProfile;
   /** 来源区域置信度；auto 流程据此在界面上提示「建议复核」数量 */
   confidence?: NailTextureCandidateConfidence;
+  requiresExplicitConfirmation?: boolean;
 }
 
 export interface NailPickerConfirmOptions {
@@ -1204,6 +1205,8 @@ export default function NailArtPicker({
             diagnostics,
             profile,
             confidence: diagnostics?.normalization?.warnings.length ? "low" : region.confidence,
+            requiresExplicitConfirmation: !region.mask && region.source === "mediapipe"
+              && region.warnings?.includes("mediapipe_fill_missing"),
           });
         }
 

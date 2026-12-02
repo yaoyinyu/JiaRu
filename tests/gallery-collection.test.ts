@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { memoryJournal, memoryWorks } from "./helpers/collect-stores.ts";
 
 import {
   addCollect,
@@ -66,11 +67,12 @@ test("listCollects 按创建时间降序排列", async () => {
 
 test("deleteCollect 与 clearCollects 正确委托", async () => {
   const store = createMemoryStore();
+  const options = { works: memoryWorks().store, journal: memoryJournal().journal };
   const first = await addCollect(jpegBlob(), { engine: "agnes", prompt: "a" }, store);
   await addCollect(jpegBlob(), { engine: "agnes", prompt: "b" }, store);
-  await deleteCollect(first.id, store);
+  await deleteCollect(first.id, store, options);
   assert.equal(store.items.size, 1);
-  await clearCollects(store);
+  await clearCollects(store, options);
   assert.equal(store.items.size, 0);
   assert.deepEqual(await listCollects(store), []);
 });

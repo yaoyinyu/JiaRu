@@ -19,6 +19,7 @@ import json
 import os
 import sys
 import time
+import warnings
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -260,19 +261,38 @@ def encode_alpha(alpha, threshold: int = 127) -> dict[str, Any]:
     }
 
 
-def decode_image(source: str):
-    """接受 data URI、纯 base64 或本地路径。"""
+def decode_image(
+    source: str,
+    *,
+    max_side: int | None = None,
+    max_pixels: int | None = None,
+    allowed_formats: tuple[str, ...] | None = None,
+):
+    """接受 data URI、纯 base64 或路径；HTTP 可在 RGB 转换前加入口限制。"""
     from PIL import Image
 
+    if not isinstance(source, str) or not source:
+        raise ValueError("缺少有效图片")
     if source.startswith("data:"):
         header, _, payload = source.partition(",")
         if ";base64" not in header:
             raise ValueError("只支持 base64 data URI")
-        raw = base64.b64decode(payload, validate=False)
-        return Image.open(io.BytesIO(raw)).convert("RGB")
-    if len(source) > 512 or "\n" in source:
-        return Image.open(io.BytesIO(base64.b64decode(source, validate=False))).convert("RGB")
-    return Image.open(source).convert("RGB")
+        input_source = io.BytesIO(base64.b64decode(payload, validate=False))
+    elif len(source) > 512 or "\n" in source:
+        input_source = io.BytesIO(base64.b64decode(source, validate=False))
+    else:
+        input_source = source
+    with warnings.catch_warnings():
+        if max_side is not None or max_pixels is not None:
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+        with Image.open(input_source) as image:
+            if allowed_formats is not None and image.format not in allowed_formats:
+                raise ValueError("图片格式不支持")
+            if max_side is not None and max(image.size) > max_side:
+                raise ValueError(f"图片长边超过 {max_side}，请先缩放")
+            if max_pixels is not None and image.width * image.height > max_pixels:
+                raise ValueError(f"图片像素数超过 {max_pixels}，请先缩放")
+            return image.convert("RGB")
 
 
 class MatteEngine:

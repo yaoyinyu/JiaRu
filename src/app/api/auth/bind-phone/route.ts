@@ -8,6 +8,7 @@ import {
   unauthorized,
 } from "@/lib/auth/http";
 import { getRateLimiter, resolveClientIp } from "@/lib/rate-limit";
+import { readJsonObject, requestBodyErrorDetails, SMALL_JSON_BODY_MAX_BYTES } from "@/lib/request-body";
 
 /**
  * POST /api/auth/bind-phone
@@ -23,24 +24,25 @@ export async function POST(req: NextRequest) {
     // 防止利用绑号接口批量探测手机号是否已注册。
     const limited = getRateLimiter().consume("bindPhone", resolveClientIp(req.headers));
     if (!limited.ok) {
-      return NextResponse.json(
+      return applyRenewedCookies(NextResponse.json(
         { error: "操作过于频繁，请稍后再试" },
         { status: 429, headers: { "Retry-After": String(limited.retryAfterSeconds) } }
-      );
+      ), session);
     }
     let body: { phone?: unknown; code?: unknown };
     try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "请求体不是合法 JSON" }, { status: 400 });
+      body = await readJsonObject(req, { maxBytes: SMALL_JSON_BODY_MAX_BYTES, scope: "bindPhone" });
+    } catch (error) {
+      const failure = requestBodyErrorDetails(error);
+      return applyRenewedCookies(NextResponse.json(failure.body, failure.init), session);
     }
     if (typeof body.phone !== "string" || typeof body.code !== "string") {
-      return NextResponse.json({ error: "缺少手机号或验证码" }, { status: 400 });
+      return applyRenewedCookies(NextResponse.json({ error: "缺少手机号或验证码" }, { status: 400 }), session);
     }
     const auth = getAuthService();
     await auth.bindPhone(session.user.id, body.phone, body.code);
     return applyRenewedCookies(ok({ ok: true, user: auth.getMe(session.user.id) }), session);
   } catch (err) {
-    return handleAuthError(err);
+    return applyRenewedCookies(handleAuthError(err), session);
   }
 }

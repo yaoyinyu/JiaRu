@@ -127,6 +127,7 @@ type LightFrame = { data: Uint8ClampedArray; width: number; height: number };
 const NAIL_LAYER_QUANTUM = 2;
 const NAIL_LAYER_SIZE_TOLERANCE = 0.15;
 const NAIL_LAYER_MIN_REBUILD_MS = 100;
+const NAIL_LAYER_FALLBACK_REBUILD_MS = 5_000;
 // 环境光亮度差超过该阈值才重建（层内亮度是烘焙结果，读数抖动不触发重绘）
 const NAIL_LAYER_LIGHT_TOLERANCE = 0.12;
 // 单帧最多重建的合成层数量，避免五指同帧重建造成整帧卡顿
@@ -340,6 +341,7 @@ export function ArView({
     epoch: number;
     visible: boolean[];
   } | null>(null);
+  const materialFallbackRef = useRef(false);
   const nailLayerTextureIdRef = useRef(new WeakMap<ImageBitmap, number>());
   const nailLayerTextureSeqRef = useRef(0);
   // 单帧合成层重建预算（每次 paintNails 重置）
@@ -707,6 +709,8 @@ export function ArView({
     visibilityScores: number[],
     preferLayerReadback: boolean,
     translation?: { x: number; y: number },
+    frameSequence?: number,
+    traceMaterialBuilds = false,
   ) {
     // 合成层重建预算：单帧最多重建一指，把像素回读尖峰摊到后续帧，
     // 未重建的指继续用旧层按时序缩放上屏（甲面大小保持正确）。
@@ -860,12 +864,23 @@ export function ArView({
           : 1;
         // 环境光只在亮度差超过阈值时重建：层内亮度是烘焙结果，读数抖动不触发重绘。
         const lightDelta = layerReady ? Math.abs(env.brightness - layer.drawnBrightness) : 1;
+        const signatureChanged = layer.signature !== layerSignature;
+        const sizeChanged = sizeDelta >= NAIL_LAYER_SIZE_TOLERANCE;
+        const lightChanged = lightDelta >= NAIL_LAYER_LIGHT_TOLERANCE;
+        const rebuildInterval = materialFallbackRef.current && !signatureChanged
+          ? NAIL_LAYER_FALLBACK_REBUILD_MS
+          : NAIL_LAYER_MIN_REBUILD_MS;
         const rebuildWanted =
           !layerReady ||
-          ((layer.signature !== layerSignature ||
-            sizeDelta >= NAIL_LAYER_SIZE_TOLERANCE ||
-            lightDelta >= NAIL_LAYER_LIGHT_TOLERANCE) &&
-            nowMs - layer.builtAt >= NAIL_LAYER_MIN_REBUILD_MS);
+          ((signatureChanged || sizeChanged || lightChanged) &&
+            nowMs - layer.builtAt >= rebuildInterval);
+        const rebuildReasons = !layerReady
+          ? ["initial"]
+          : [
+              ...(signatureChanged ? ["signature"] : []),
+              ...(sizeChanged ? ["size"] : []),
+              ...(lightChanged ? ["light"] : []),
+            ];
         // 单帧重建预算：把像素回读尖峰摊到后续帧，未重建的指继续用旧层缩放上屏。
         const rebuildDue = rebuildWanted && (layerRebuildBudgetRef.current > 0 || !layerReady);
 
@@ -895,6 +910,18 @@ export function ArView({
             }, liveTextureIds, result => {
               if ("error" in result) {
                 console.warn("[AR] 材质 Worker 回退到主线程", result.error);
+                // Worker 传输或执行失败后，立即撤销整条材质 Worker 管线。
+                // 仅保留 closed 的 jobs 会让 layer.signature 继续命中缓存，
+                // 后续帧无法进入主线程重建，导致故障场景长期停留在旧材质。
+                if (materialPipelineRef.current === materialPipeline) {
+                  materialPipeline.jobs.close();
+                  materialPipelineRef.current = null;
+                  materialFallbackRef.current = true;
+                  // 保留其他手指已就绪的缓存，只让本次失败的指甲进入
+                  // 下一帧主线程重建，避免故障回落同时重建五层。
+                  layer.signature = "";
+                  layer.builtAt = 0;
+                }
                 return;
               }
               if (materialPipelineRef.current !== materialPipeline ||
@@ -910,7 +937,25 @@ export function ArView({
             if (accepted) layerRebuildBudgetRef.current -= 1;
           } else {
             layerRebuildBudgetRef.current -= 1;
+            const buildStartedAt = traceMaterialBuilds ? performance.now() : 0;
             materialPainter.buildLayer(lctx, layerCanvas, tex, material);
+            if (traceMaterialBuilds) {
+              window.dispatchEvent(new CustomEvent("jiaru:ar-layer-build", {
+                detail: {
+                  sequence: frameSequence ?? null,
+                  finger: f,
+                  textureId: textureLayerId(tex),
+                  reasons: rebuildReasons,
+                  materialFallback: materialFallbackRef.current,
+                  durationMs: performance.now() - buildStartedAt,
+                  width: layerCanvas.width,
+                  height: layerCanvas.height,
+                  brightness: env.brightness,
+                  sizeDelta,
+                  lightDelta,
+                },
+              }));
+            }
             commit();
           }
         }
@@ -1110,7 +1155,8 @@ export function ArView({
     const video = videoElement;
     const session = createArCameraSession(video);
     const { signal } = session;
-    const probeParameters = process.env.NODE_ENV === "development" && window.location.hostname === "localhost"
+    const probeParameters = window.location.hostname === "localhost" &&
+      (process.env.NODE_ENV === "development" || process.env.NEXT_PUBLIC_AR_WORKER_CANDIDATE === "1")
       ? new URLSearchParams(window.location.search)
       : undefined;
     const traceFrame = probeParameters?.get("arTrace") === "1";
@@ -1128,6 +1174,7 @@ export function ArView({
     function closeMaterialPipeline() {
       materialPipelineRef.current?.jobs.close();
       materialPipelineRef.current = null;
+      materialFallbackRef.current = false;
       for (const layer of nailLayerSlotsRef.current) {
         if (!layer?.bitmap) continue;
         layer.bitmap.close();
@@ -1530,6 +1577,7 @@ export function ArView({
                   ctx, lm, colRef.current, texRef.current,
                   modeRef.current, cvs.width, cvs.height, lightFrame,
                   vw * scale, dorsumNormal, visibilityScores, Boolean(frame && preferLayerReadback), translation,
+                  frame?.sequence, traceFrame,
                 );
                 if (frame) workerOverlayPainted = true;
               }
@@ -1711,12 +1759,14 @@ export function ArView({
         if (workerTracker) {
           const tracker = workerTracker;
           if (useWorkerCandidate) {
+            materialFallbackRef.current = false;
             try {
               materialPipelineRef.current = {
                 jobs: createArMaterialJobs(materialPainter.getGrainData),
                 epoch: 0, visible: Array<boolean>(5).fill(false),
               };
             } catch (error) {
+              materialFallbackRef.current = true;
               console.warn("[AR] 材质 Worker 初始化失败，使用主线程", error);
             }
           }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthService } from "@/lib/auth/server";
+import { readJsonObject, requestBodyErrorDetails, SMALL_JSON_BODY_MAX_BYTES } from "@/lib/request-body";
 import {
   applyRenewedCookies,
   handleAuthError,
@@ -19,17 +20,18 @@ export async function PATCH(req: NextRequest) {
   try {
     let body: { enabled?: unknown };
     try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "请求体不是合法 JSON" }, { status: 400 });
+      body = await readJsonObject(req, { maxBytes: SMALL_JSON_BODY_MAX_BYTES, scope: "improvement" });
+    } catch (error) {
+      const failure = requestBodyErrorDetails(error);
+      return applyRenewedCookies(NextResponse.json(failure.body, failure.init), session);
     }
     if (typeof body.enabled !== "boolean") {
-      return NextResponse.json({ error: "缺少 enabled 布尔值" }, { status: 400 });
+      return applyRenewedCookies(NextResponse.json({ error: "缺少 enabled 布尔值" }, { status: 400 }), session);
     }
     const auth = getAuthService();
     auth.setImprovementPreference(session.user.id, body.enabled);
     return applyRenewedCookies(ok({ improvementEnabled: body.enabled }), session);
   } catch (err) {
-    return handleAuthError(err);
+    return applyRenewedCookies(handleAuthError(err), session);
   }
 }

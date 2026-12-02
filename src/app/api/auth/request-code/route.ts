@@ -3,6 +3,8 @@ import { getAuthService } from "@/lib/auth/server";
 import { getClientIp } from "@/lib/auth/cookies";
 import { getRateLimiter, resolveClientIp } from "@/lib/rate-limit";
 import { handleAuthError, ok } from "@/lib/auth/http";
+import { assertSmsProviderConfigured } from "@/lib/auth/sms";
+import { readJsonObject, requestBodyErrorDetails, SMALL_JSON_BODY_MAX_BYTES } from "@/lib/request-body";
 
 /**
  * POST /api/auth/request-code
@@ -11,15 +13,16 @@ import { handleAuthError, ok } from "@/lib/auth/http";
  *  - captchaId/captchaAnswer 来自 GET /api/auth/captcha；
  *  - 未通过人机验证 → 400，不发送短信；
  *  - 通过后仍受 60 秒节流、单日 10 条限制（§5.1）。
- * 开发模式（未配置短信服务商）返回 devCode 便于本地联调。
+ * HTTP 只允许真实短信投递；离线开发发码由独立命令处理。
  */
 export async function POST(req: NextRequest) {
   try {
     let body: { phone?: unknown; captchaId?: unknown; captchaAnswer?: unknown };
     try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "请求体不是合法 JSON" }, { status: 400 });
+      body = await readJsonObject(req, { maxBytes: SMALL_JSON_BODY_MAX_BYTES, scope: "requestCode" });
+    } catch (error) {
+      const failure = requestBodyErrorDetails(error);
+      return NextResponse.json(failure.body, failure.init);
     }
     if (typeof body.phone !== "string") {
       return NextResponse.json({ error: "缺少手机号" }, { status: 400 });
@@ -38,17 +41,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    assertSmsProviderConfigured();
     const auth = getAuthService();
-    const { devCode } = await auth.requestSmsCode(
+    await auth.requestSmsCode(
       body.phone,
       {
         id: body.captchaId,
         answer: body.captchaAnswer,
       },
-      // 2026-09-24 安全审计修复：开发模式验证码仅对本机/私网来源签发
       getClientIp(req)
     );
-    return ok(devCode ? { sent: true, devCode } : { sent: true });
+    return ok({ sent: true });
   } catch (err) {
     return handleAuthError(err);
   }

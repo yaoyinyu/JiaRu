@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
+import { AuthResponseError, readAuthResponse } from "@/lib/auth/client-response";
 import { NeuToggle } from "@/components/NeuToggle";
 import { ProfileEditor, ProfileSkeleton } from "@/components/ProfileEditor";
 import type { ProfileUser } from "@/lib/profile/profile";
@@ -57,8 +58,7 @@ export default function AccountPage() {
     try {
       const resp = await fetch("/api/me", { cache: "no-store" });
       if (resp.status === 401) return { state: "unauthorized" };
-      if (!resp.ok) throw new Error(`加载失败（${resp.status}）`);
-      const data = (await resp.json()) as { user: MeResponse };
+      const data = await readAuthResponse<{ user: MeResponse }>(resp);
       return { state: "ready", payload: data.user };
     } catch (err) {
       return { state: "error", error: err instanceof Error ? err.message : String(err) };
@@ -133,7 +133,7 @@ export default function AccountPage() {
           // ignore
         }
       }
-      setNotice(enabled ? "已开启「用户改进计划」" : "已关闭「用户改进计划」，不再上传数据");
+      setNotice(enabled ? "已开启「用户改进计划」" : "已关闭「用户改进计划」，停止为产品改进收集数据");
     } catch (err) {
       setImprovementEnabled(!enabled);
       setNotice(err instanceof Error ? err.message : String(err));
@@ -150,8 +150,7 @@ export default function AccountPage() {
     setNotice("");
     try {
       const resp = await fetch(`/api/me/identities/${provider}`, { method: "DELETE" });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || "解绑失败");
+      const data = await readAuthResponse<{ identities: MeResponse["identities"] }>(resp);
       setMe((prev) => (prev ? { ...prev, identities: data.identities } : prev));
       setNotice("已解绑");
     } catch (err) {
@@ -173,8 +172,8 @@ export default function AccountPage() {
     setBindCaptchaInput("");
     try {
       const resp = await fetch("/api/auth/captcha");
-      const data = await resp.json();
-      if (!resp.ok || !data?.id || !data?.dataUrl) throw new Error("人机验证加载失败");
+      const data = await readAuthResponse<{ id: string; dataUrl: string }>(resp);
+      if (!data.id || !data.dataUrl) throw new Error("人机验证加载失败");
       setBindCaptchaId(data.id);
       setBindCaptchaUrl(data.dataUrl);
       setBindCaptchaVisible(true);
@@ -205,13 +204,7 @@ export default function AccountPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone: bindPhone, captchaId: bindCaptchaId, captchaAnswer: bindCaptchaInput }),
       });
-      const data = await resp.json();
-      if (!resp.ok) {
-        if (resp.status === 400 && data?.error?.includes("人机验证")) {
-          await fetchBindCaptcha();
-        }
-        throw new Error(data?.error || `请求失败 (${resp.status})`);
-      }
+      const data = await readAuthResponse<{ devCode?: string }>(resp);
       if (data?.devCode) setBindDevCode(data.devCode as string);
       setBindCaptchaVisible(false);
       setBindCountdown(60);
@@ -225,6 +218,9 @@ export default function AccountPage() {
         });
       }, 1000);
     } catch (err) {
+      if (err instanceof AuthResponseError && err.status === 400 && err.message.includes("人机验证")) {
+        await fetchBindCaptcha();
+      }
       setNotice(err instanceof Error ? err.message : String(err));
     }
   };
@@ -242,8 +238,7 @@ export default function AccountPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone: bindPhone, code: bindCode }),
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || "绑定失败");
+      const data = await readAuthResponse<{ user: MeResponse }>(resp);
       setMe(data.user);
       setNotice("手机号绑定成功");
       setBindPhone("");
@@ -472,7 +467,7 @@ export default function AccountPage() {
             <div>
               <h2 className="mb-1 text-base font-semibold text-[#292a27]">用户改进计划</h2>
               <p className="text-xs leading-relaxed text-[#6f7066]">
-                开启时手部照片等数据可能被用于产品改进（去标识化后使用）；关闭后不会上传任何数据。
+                开启时手部照片等数据可能被用于产品改进；关闭后停止该用途的数据收集。主动使用 AI 生图或云端识别时，仍会按功能提示发送必要内容。
                 此偏好以账号为准，并同步到当前设备。
               </p>
             </div>

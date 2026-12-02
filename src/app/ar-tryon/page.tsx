@@ -105,6 +105,7 @@ async function prepareImageSource(
 /** 覆盖前复核的待应用集合（§7.2）：提取结果尚未上屏，等待用户裁决。 */
 interface PendingTextureReview {
   assignments: NailAssignment[];
+  confirmedFallbackFingers: number[];
   summary: ReturnType<typeof summarizeArReview>;
   action: Exclude<ArReviewAction, "apply" | "apply_with_notice">;
 }
@@ -507,10 +508,11 @@ function ArTryonPageBody({
       clearPendingReview();
 
       const directionNeedsReview = assignments.some(item => needsArDirectionReview(item.diagnostics?.normalization?.warnings));
-      if (options?.auto || directionNeedsReview) {
+      const hasFallback = assignments.some(item => item.requiresExplicitConfirmation);
+      if (options?.auto || directionNeedsReview || hasFallback) {
         // §7.2 覆盖前复核：按有无旧纹理 + 整批最低置信档决定动作。
         const confidences = assignments.map(
-          (assignment) => assignment.confidence ?? "low"
+          (assignment) => assignment.requiresExplicitConfirmation ? "low" : assignment.confidence ?? "low"
         );
         const summary = summarizeArReview(confidences);
         const action = decideArReview({
@@ -532,7 +534,7 @@ function ArTryonPageBody({
 
         // 低置信复核 / 替换预览 / 必须确认：先不应用，等待复核界面裁决。
         setShowNailPicker(false);
-        const pending: PendingTextureReview = { assignments, summary, action };
+        const pending: PendingTextureReview = { assignments, confirmedFallbackFingers: [], summary, action };
         pendingReviewRef.current = pending;
         setPendingReview(pending);
         return;
@@ -548,17 +550,31 @@ function ArTryonPageBody({
     setShowNailPicker(false);
   }, []);
 
+  const confirmReviewFallback = (finger: number, confirmed: boolean) => {
+    const pending = pendingReviewRef.current;
+    if (!pending || flippingTexture) return;
+    const confirmedFallbackFingers = pending.confirmedFallbackFingers.filter(item => item !== finger);
+    if (confirmed) confirmedFallbackFingers.push(finger);
+    const updated = { ...pending, confirmedFallbackFingers };
+    pendingReviewRef.current = updated;
+    setPendingReview(updated);
+  };
+
   // §7.2 复核界面三键：应用 / 继续调整 / 取消。
   const applyPendingReview = useCallback(() => {
     const pending = pendingReviewRef.current;
     if (!pending) return;
-    commitAssignments(pending.assignments, { undoable: true });
+    const applicable = pending.assignments.filter(item => canApplyReviewAssignment(pending, item));
+    if (!applicable.length) return;
+    commitAssignments(applicable, { undoable: true });
     pendingReviewRef.current = null;
     setPendingReview(null);
+    discardAssignments(pending.assignments.filter(item => !canApplyReviewAssignment(pending, item)));
+    const summary = summarizeArReview(applicable.map(item => item.requiresExplicitConfirmation ? "low" : item.confidence ?? "low"));
     setApplyFeedback({
       message: formatArReviewAppliedNotice({
-        appliedCount: pending.assignments.length,
-        reviewCount: pending.summary.reviewCount,
+        appliedCount: applicable.length,
+        reviewCount: summary.reviewCount,
       }),
       canUndo: true,
     });
@@ -1050,6 +1066,7 @@ function ArTryonPageBody({
             flipping={flippingTexture}
             flipError={reviewFlipError}
             onFlip={index => void flipReviewTexture(index)}
+            onConfirmFallback={confirmReviewFallback}
             currentTextures={nailTextures}
             onApply={applyPendingReview}
             onContinue={continueAdjusting}
@@ -1071,12 +1088,17 @@ function ArTryonPageBody({
   );
 }
 
+function canApplyReviewAssignment(review: PendingTextureReview, assignment: NailAssignment): boolean {
+  return !assignment.requiresExplicitConfirmation || review.confirmedFallbackFingers.includes(assignment.finger);
+}
+
 /** §7.2 覆盖前复核界面：摘要文案来自 ar-review-flow 的格式化函数。 */
 function ArReviewDialog({
   review,
   flipping,
   flipError,
   onFlip,
+  onConfirmFallback,
   currentTextures,
   onApply,
   onContinue,
@@ -1086,12 +1108,15 @@ function ArReviewDialog({
   flipping: boolean;
   flipError: string | null;
   onFlip: (index: number) => void;
+  onConfirmFallback: (finger: number, confirmed: boolean) => void;
   currentTextures: (ImageBitmap | null)[];
   onApply: () => void;
   onContinue: () => void;
   onCancel: () => void;
 }) {
   const copy = REVIEW_DIALOG_COPY[review.action];
+  const hasApplicable = review.assignments.some(item => canApplyReviewAssignment(review, item));
+  const fallbackCount = review.assignments.filter(item => item.requiresExplicitConfirmation).length;
   return (
     <AppDialog
       open
@@ -1106,8 +1131,8 @@ function ArReviewDialog({
             type="button"
             data-autofocus="confirm"
             onClick={onApply}
-            disabled={flipping}
-            className={reviewPrimaryButtonClass}
+            disabled={flipping || !hasApplicable}
+            className={`${reviewPrimaryButtonClass} disabled:opacity-50`}
           >
             应用到试戴
           </button>
@@ -1133,7 +1158,11 @@ function ArReviewDialog({
         role="status"
         className="rounded-xl bg-pink-50 px-3 py-2 text-sm text-[#884338]"
       >
-        {formatArReviewSummary(review.summary)}
+        {formatArReviewSummary({
+          recognizedCount: review.summary.recognizedCount - fallbackCount,
+          reviewCount: review.summary.reviewCount - fallbackCount,
+        })}
+        {fallbackCount > 0 && `。另有 ${fallbackCount} 指手部定位补位，请逐指确认。`}
       </p>
       <ul className="mt-3 space-y-2">
         {review.assignments.map((assignment, index) => {
@@ -1160,7 +1189,7 @@ function ArReviewDialog({
                     替换原纹理
                   </span>
                 )}
-                {needsReview && (
+                {needsReview && !assignment.requiresExplicitConfirmation && (
                   <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800">
                     建议复核
                   </span>
@@ -1169,6 +1198,13 @@ function ArReviewDialog({
               <button type="button" disabled={flipping} onClick={() => onFlip(index)}
                 aria-label={`翻转待应用${FINGER_NAMES[assignment.finger]}纹理180°`}
                 className="min-h-11 rounded-xl border border-[var(--line)] px-3 text-xs disabled:opacity-50">翻转180°</button>
+              {assignment.requiresExplicitConfirmation && (
+                <label className="flex min-h-11 w-full items-center gap-2 text-sm text-[var(--muted)]">
+                  <input type="checkbox" checked={canApplyReviewAssignment(review, assignment)} disabled={flipping}
+                    onChange={event => onConfirmFallback(assignment.finger, event.currentTarget.checked)} />
+                  使用{FINGER_NAMES[assignment.finger]}的手部定位补位（请确认甲面可见）
+                </label>
+              )}
             </li>
           );
         })}

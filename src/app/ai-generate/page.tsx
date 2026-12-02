@@ -381,15 +381,16 @@ function AiGeneratePageBody({
         engine: snapshot?.engine ?? engine,
         prompt: (snapshot?.prompt ?? prompt).trim().slice(0, 200),
       };
-      await addCollect(blob, collectSource);
+      const record = await addCollect(blob, collectSource);
       // 主收录（经读回校验）成功后，同步登记 WorkItem（§9 新作品模型）；
       // WorkItem 写失败不回滚旧收录，也不打断成功反馈（两库并存，§9.3）。
       try {
         const item = createWorkItem({
+          id: record.id,
           type: "ai-result",
           title: collectSource.prompt.slice(0, 24) || "AI 生成结果",
           previewBlob: blob,
-          source: collectSource,
+          source: { ...collectSource, collectId: record.id },
         });
         await saveWorkItem(item);
       } catch {
@@ -507,7 +508,7 @@ function AiGeneratePageBody({
       link.click();
       URL.revokeObjectURL(url);
     } catch {
-      window.open(imageUrl, "_blank");
+      window.open(imageUrl, "_blank", "noopener,noreferrer");
     }
   };
 
@@ -609,7 +610,7 @@ function AiGeneratePageBody({
               <input type="file" accept="image/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) handleReferenceFile(file); event.target.value = ""; }} />
             </label>
           )}
-          {referenceError ? <p className="mt-2 text-[11px] text-red-400">{referenceError}</p> : <p className="mt-2 text-[11px] text-[#67685f]">图片仅在你上传时发送给 AI 服务，且只用于本次生成</p>}
+          {referenceError ? <p className="mt-2 text-[11px] text-red-400">{referenceError}</p> : <p className="mt-2 text-[11px] text-[#67685f]">选择图片后先在本地预览；点击生成时，参考图和描述才会发给所选引擎（Agnes AI 或火山方舟）</p>}
           <p className="mt-6 text-xs font-semibold text-[#292a27]">从一个风格开始</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {AI_STYLE_PROMPTS.map((group) => <button key={group.label} onClick={() => handleStyleClick(group.label)} className="inline-flex min-h-11 items-center rounded-full border border-pink-100 bg-pink-50/65 px-3 py-2 text-xs text-[#a34b3f] transition hover:-translate-y-0.5 hover:bg-[var(--surface)] hover:shadow-sm">{group.label}</button>)}
@@ -644,7 +645,7 @@ function AiGeneratePageBody({
           <button onClick={handleGenerate} disabled={status === "loading" || !prompt.trim() || promptOverLimit} className="mt-7 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--coral)] text-sm font-semibold text-white shadow-[var(--neu-out-sm)] transition hover:-translate-y-0.5 hover:shadow-[var(--neu-out-md)] active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-40">
             {status === "loading" ? <span key="btn-loading" className="fade-in-up inline-flex items-center gap-2"><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />正在生成设计</span> : <span key="btn-idle" className="fade-in-up inline-flex items-center gap-2">生成我的美甲设计 <span aria-hidden="true"><Icon name="sparkles" className="h-4 w-4" /></span></span>}
           </button>
-          <p className="mt-4 text-center text-[11px] text-[#67685f]">文字会发送至 AI 服务；参考图仅在你上传时发送，只用于本次生成；改进计划可在隐私页管理</p>
+          <p className="mt-4 text-center text-[11px] text-[#67685f]">点击生成会发送描述和所选参考图；服务商的数据处理规则见隐私页。产品改进计划可单独管理</p>
         </section>
         <section className="relative flex min-h-[390px] items-center justify-center overflow-hidden border-t border-[var(--line)] bg-[var(--paper)] p-5 lg:border-l lg:border-t-0 sm:p-8">
           {status === "success" && imageUrl ? (

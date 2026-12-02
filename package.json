@@ -10,13 +10,15 @@
     "prepare:ar-worker": "node scripts/prepare-ar-worker.mjs",
     "prebuild": "node scripts/prepare-ar-worker.mjs --if-enabled",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -H 127.0.0.1",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "typecheck:tests": "tsc --noEmit -p tsconfig.tests.json",
     "test": "node --no-warnings --experimental-strip-types --test --test-concurrency=1 tests/*.test.ts",
     "test:ci": "node --no-warnings --experimental-strip-types --test --test-concurrency=1 tests/nail-art-picker-quality.test.ts tests/nail-art-picker-text.test.ts tests/nail-texture-model-runtime.test.ts tests/nail-texture-deployment-status.test.ts tests/nail-texture-preprocess-postprocess.test.ts tests/nail-texture-mask-extract.test.ts tests/nail-texture-input-scaling.test.ts tests/nail-texture-finger-assignment.test.ts tests/nail-image-detection.test.ts tests/nail-partial-closeup-detection.test.ts tests/nail-texture-native-domain661.test.ts tests/verify-model-artifact.test.ts tests/audit-release-rollback.test.ts",
     "audit:encoding": "node --no-warnings --experimental-strip-types scripts/audit-text-encoding.ts",
+    "audit:secrets": "node scripts/check-secrets.mjs",
+    "check:production-security": "node --no-warnings --experimental-strip-types scripts/check-production-security.ts",
     "audit:mvp-readiness": "node --no-warnings --experimental-strip-types scripts/audit-nail-texture-mvp-readiness.ts",
     "audit:mvp-readiness:deferred": "node --no-warnings --experimental-strip-types scripts/audit-nail-texture-mvp-readiness.ts --defer-real-assets",
     "audit:mvp-readiness:refresh": "node --no-warnings --experimental-strip-types scripts/refresh-nail-texture-mvp-readiness.ts",
@@ -30,7 +32,7 @@
   "dependencies": {
     "@mediapipe/hands": "^0.4.1675469240",
     "@mediapipe/tasks-vision": "0.10.35",
-    "next": "16.3.6",
+    "next": "16.4.6",
     "onnxruntime-web": "^1.27.0",
     "react": "19.2.4",
     "react-dom": "19.2.4"
@@ -42,7 +44,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.3.6",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuthService } from "@/lib/auth/server";
+import { readJsonObject, requestBodyErrorDetails } from "@/lib/request-body";
 import {
   applyRenewedCookies,
   handleAuthError,
@@ -36,9 +37,10 @@ export async function PATCH(req: NextRequest) {
       ageGroup?: unknown;
     };
     try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "请求体不是合法 JSON" }, { status: 400 });
+      body = await readJsonObject(req, { maxBytes: 512 * 1024, scope: "profile" });
+    } catch (error) {
+      const failure = requestBodyErrorDetails(error);
+      return applyRenewedCookies(NextResponse.json(failure.body, failure.init), session);
     }
     const auth = getAuthService();
     auth.updateProfile(session.user.id, {
@@ -52,6 +54,6 @@ export async function PATCH(req: NextRequest) {
     });
     return applyRenewedCookies(ok({ user: auth.getMe(session.user.id) }), session);
   } catch (err) {
-    return handleAuthError(err);
+    return applyRenewedCookies(handleAuthError(err), session);
   }
 }

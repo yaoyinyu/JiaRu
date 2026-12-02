@@ -19,6 +19,8 @@ import {
   guestIdentityFromHeaders,
 } from "@/lib/ai-quota";
 
+import { AI_REQUEST_BODY_MAX_BYTES, readJsonObject, requestBodyErrorDetails } from "@/lib/request-body";
+
 export const maxDuration = 300;
 
 /** 允许的画面比例白名单（来自 Agnes Image 2.5 Flash 技术文档）。 */
@@ -49,9 +51,10 @@ export async function POST(req: NextRequest) {
   // ── 1. 解析请求 ──
   let body: { prompt?: unknown; image?: unknown; ratio?: unknown; size?: unknown };
   try {
-    body = await req.json();
-  } catch {
-    return NextResponse.json({ error: "请求体不是合法 JSON" }, { status: 400 });
+    body = await readJsonObject(req, { maxBytes: AI_REQUEST_BODY_MAX_BYTES, scope: "generate-ai" });
+  } catch (err) {
+    const failure = requestBodyErrorDetails(err);
+    return NextResponse.json(failure.body, failure.init);
   }
 
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
@@ -109,6 +112,8 @@ export async function POST(req: NextRequest) {
   // 2026-09-27 修复 M2：refresh 令牌现在每次续期都轮换，本路由必须把新令牌写回
   // Cookie，否则轮换出来的新 refresh 会丢失、用户 2 小时后被登出。
   const session = requireUserWithRenewal(req);
+  const respond = (body: unknown, init?: Parameters<typeof NextResponse.json>[1]) =>
+    applyRenewedCookies(NextResponse.json(body, init), session);
   const user = session?.user ?? null;
   const guard = getAiQuotaGuard();
   const identity = user ? `user:${user.id}` : guestIdentityFromHeaders(req.headers);
@@ -118,7 +123,7 @@ export async function POST(req: NextRequest) {
     engine: "agnes",
   });
   if (!quotaResult.ok) {
-    return NextResponse.json(
+    return respond(
       { error: quotaResult.error },
       { status: 429, headers: { "Retry-After": String(quotaResult.retryAfterSeconds) } }
     );
@@ -144,13 +149,13 @@ export async function POST(req: NextRequest) {
     // 失败返还该身份当日次数（全局日计数保留，保守防刷）
     guard.release(reservation);
     if (err instanceof AgnesImageApiError) {
-      return NextResponse.json(
+      return respond(
         { error: err.message },
         { status: err.statusCode }
       );
     }
     // 2026-09-24 安全审计修复：内部异常原文不外泄，只写服务端日志。
     console.error("[generate-ai] unexpected error:", err);
-    return NextResponse.json({ error: "服务器内部错误，请稍后重试" }, { status: 500 });
+    return respond({ error: "服务器内部错误，请稍后重试" }, { status: 500 });
   }
 }

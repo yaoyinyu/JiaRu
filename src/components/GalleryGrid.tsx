@@ -9,14 +9,18 @@ import { AppDialog } from "@/components/ui/AppDialog";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { StatusRegion } from "@/components/ui/StatusRegion";
 import {
-  clearCollects,
+  beginCollectDeletion,
+  cancelCollectDeletion,
   collectErrorToMessage,
   deleteCollect,
+  deleteCollects,
   listCollects,
   probeCollectStorage,
+  resumeCollectDeletions,
 } from "@/lib/gallery-collection";
 import type { GalleryCollectRecord } from "@/lib/gallery-collection";
 import { migrateCollectsToWorkItems } from "@/lib/work-items";
+import { subscribeGalleryChanges } from "@/lib/gallery-deletion-state";
 
 /** 收录卡片的视图状态：blob 的 objectURL 与记录绑定，便于释放。 */
 type CollectView = { record: GalleryCollectRecord; url: string };
@@ -117,22 +121,29 @@ export function GalleryGrid() {
 function CollectsSection() {
   const [collects, setCollects] = useState<CollectView[]>([]);
   const [sectionState, setSectionState] = useState<CollectSectionState>("checking");
-  const [confirmClear, setConfirmClear] = useState(false);
-  const [feedback, setFeedback] = useState<{ status: "success" | "error"; message: string } | null>(null);
-  // 待撤销删除：窗口期内保留记录与 objectURL，超时才真正写库删除。
-  const [undoableDelete, setUndoableDelete] = useState<{ view: CollectView; timer: ReturnType<typeof setTimeout> } | null>(null);
-  const urlsRef = useRef<string[]>([]);
+  const [confirmClearIds, setConfirmClearIds] = useState<string[] | null>(null);
+  const [feedback, setFeedback] = useState<{ status: "success" | "error"; message: string; warning?: boolean; cleanup?: boolean } | null>(null);
+  const [undoableDelete, setUndoableDelete] = useState<CollectView | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [needsRetry, setNeedsRetry] = useState(false);
+  const pendingRef = useRef<{ token: number; view: CollectView; timer: ReturnType<typeof setTimeout>; saved: Promise<string> } | null>(null);
+  const deleteTokenRef = useRef(0);
+  const viewsRef = useRef(new Map<string, CollectView>());
+  const mountedRef = useRef(false);
+  const refreshVersionRef = useRef(0);
+  const recoveryRunningRef = useRef(false);
+  const undoRestoredRef = useRef(false);
+  const recoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const busyRef = useRef(false);
   // WorkItem 迁移每次会话只尝试一次（迁移本身幂等，避免每次刷新重复写）。
   const migratedOnceRef = useRef(false);
 
-  const revokeAndForget = useCallback((url: string) => {
-    URL.revokeObjectURL(url);
-    urlsRef.current = urlsRef.current.filter((item) => item !== url);
-  }, []);
-
   const refresh = useCallback(async () => {
+    const version = ++refreshVersionRef.current;
+    const current = () => mountedRef.current && version === refreshVersionRef.current;
     try {
       const storage = await probeCollectStorage();
+      if (!current()) return;
       if (storage === "unavailable") {
         setSectionState("unavailable");
         return;
@@ -140,6 +151,7 @@ function CollectsSection() {
       // checking 标记放在首个 await 之后：effect 挂载路径不得同步 setState。
       setSectionState("checking");
       const records = await listCollects();
+      if (!current()) return;
       // 旧收录一次性迁移为 WorkItem（方案 §9.3）：幂等、不删除旧库；
       // 失败静默不阻塞图库展示，下次挂载自动重试。
       if (!migratedOnceRef.current) {
@@ -150,101 +162,210 @@ function CollectsSection() {
           // 迁移失败保持旧收录可用；WorkItem 可在后续访问补建。
         }
       }
-      const views = records.map((record) => {
-        const url = URL.createObjectURL(record.blob);
-        urlsRef.current.push(url);
-        return { record, url };
+      if (!current()) return;
+      const pendingId = pendingRef.current?.view.record.id;
+      const views = records.filter((record) => record.id !== pendingId).map((record) => {
+        const cached = viewsRef.current.get(record.id);
+        const view = cached ?? { record, url: URL.createObjectURL(record.blob) };
+        viewsRef.current.set(record.id, view);
+        return view;
       });
+      const keep = new Set(views.map((view) => view.record.id));
+      if (pendingId) keep.add(pendingId);
+      for (const [id, view] of viewsRef.current) {
+        if (!keep.has(id)) {
+          URL.revokeObjectURL(view.url);
+          viewsRef.current.delete(id);
+        }
+      }
       setCollects(views);
       setSectionState(views.length > 0 ? "available" : "empty");
     } catch {
+      if (!current()) return;
       setCollects([]);
       setSectionState("load_error");
     }
   }, []);
 
-  useEffect(() => {
-    // 经微任务挂载：refresh 内含 setState，effect 同步路径不直接调用。
-    queueMicrotask(() => void refresh());
-    return () => {
-      for (const url of urlsRef.current) URL.revokeObjectURL(url);
-      urlsRef.current = [];
-    };
-  }, [refresh]);
-
-  // 卸载/刷新时立即执行未过撤销期的真实删除（方案 §3.2 撤销策略）。
-  useEffect(() => {
-    return () => {
-      if (undoableDelete) {
-        clearTimeout(undoableDelete.timer);
-        void deleteCollect(undoableDelete.view.record.id).catch(() => {});
-      }
-    };
-    // 仅卸载时执行；undoableDelete 变化不重启清理。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  /** 撤销期结束：真正删除；失败则恢复卡片并提示。 */
+  // 失败后按持久标记刷新：已隐藏的记录继续清理，未标记的记录可重新操作。
   const finalizeDelete = useCallback(
-    async (view: CollectView) => {
+    async (view: CollectView, saved: Promise<string>) => {
       try {
-        await deleteCollect(view.record.id);
-        revokeAndForget(view.url);
+        const intentId = await saved;
+        const result = await deleteCollect(view.record.id, undefined, { requireIntent: true, intentId });
+        if (mountedRef.current && result.retainedLegacyCopies) setFeedback({
+          status: "success", warning: true,
+          message: "收录已删除；存在归属待确认的历史 AI 副本，已保留。",
+        });
       } catch (err) {
-        setCollects((current) =>
-          [...current, view].sort((a, b) => b.record.createdAt - a.record.createdAt)
-        );
-        setFeedback({ status: "error", message: collectErrorToMessage(err) });
+        if (mountedRef.current) {
+          setNeedsRetry(true);
+          setFeedback({ status: "error", message: collectErrorToMessage(err), cleanup: true });
+        }
+      } finally {
+        if (mountedRef.current) await refresh();
       }
     },
-    [revokeAndForget]
+    [refresh]
   );
 
+  const retryCleanup = useCallback(async function recover() {
+    if (recoveryRunningRef.current || !mountedRef.current) return;
+    recoveryRunningRef.current = true;
+    if (recoveryTimerRef.current) clearTimeout(recoveryTimerRef.current);
+    try {
+      // 自动恢复只认领账本中的当前轮次，旧页面的失败编号不重新发起删除。
+      const result = await resumeCollectDeletions();
+      if (!mountedRef.current) return;
+      if (!undoRestoredRef.current) {
+        undoRestoredRef.current = true;
+        // 刷新后恢复最新一条仍有效的撤销窗口，继续使用原截止时间。
+        if (result.undoable && !pendingRef.current) {
+          const { record, undoUntil, intentId } = result.undoable;
+          const view = { record, url: URL.createObjectURL(record.blob) };
+          viewsRef.current.set(record.id, view);
+          const token = ++deleteTokenRef.current;
+          const saved = Promise.resolve(intentId);
+          const timer = setTimeout(() => {
+            if (pendingRef.current?.token !== token) return;
+            pendingRef.current = null;
+            setUndoableDelete(null);
+            void finalizeDelete(view, saved);
+          }, Math.max(0, undoUntil - Date.now()));
+          pendingRef.current = { token, view, timer, saved };
+          setUndoableDelete(view);
+        }
+      }
+      setNeedsRetry(result.pending > 0);
+      if (result.pending) setFeedback({ status: "error", message: "部分收录仍待清理，请点击重试。", cleanup: true });
+      else if (result.retainedLegacyCopies) setFeedback({
+        status: "success", warning: true,
+        message: "收录已删除；存在归属待确认的历史 AI 副本，已保留。",
+      });
+      else setFeedback((current) => current?.cleanup ? null : current);
+      if (result.nextAttemptAt) {
+        recoveryTimerRef.current = setTimeout(() => void recover(), Math.max(0, result.nextAttemptAt - Date.now()) + 20);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setNeedsRetry(true);
+        setFeedback({ status: "error", message: collectErrorToMessage(err), cleanup: true });
+      }
+    } finally {
+      recoveryRunningRef.current = false;
+      if (mountedRef.current) await refresh();
+    }
+  }, [refresh, finalizeDelete]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const views = viewsRef.current;
+    queueMicrotask(() => void retryCleanup());
+    const unsubscribe = subscribeGalleryChanges(() => void retryCleanup());
+    const onFocus = () => void retryCleanup();
+    const onVisible = () => { if (document.visibilityState === "visible") void retryCleanup(); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      mountedRef.current = false;
+      refreshVersionRef.current += 1;
+      unsubscribe();
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+      if (recoveryTimerRef.current) clearTimeout(recoveryTimerRef.current);
+      const pending = pendingRef.current;
+      pendingRef.current = null;
+      if (pending) {
+        clearTimeout(pending.timer);
+      }
+      for (const view of views.values()) URL.revokeObjectURL(view.url);
+      views.clear();
+    };
+  }, [retryCleanup]);
+
   const handleDelete = (id: string) => {
+    if (busyRef.current) return;
     const view = collects.find((item) => item.record.id === id);
     if (!view) return;
-    // 同一时间只保留一个待撤销删除：新删除先落定上一个。
-    if (undoableDelete) {
-      clearTimeout(undoableDelete.timer);
-      const previous = undoableDelete;
-      setUndoableDelete(null);
-      void finalizeDelete(previous.view);
+    // 同时只展示最新撤销入口；此前意图仍按原期限由恢复器清理。
+    const previous = pendingRef.current;
+    if (previous) {
+      clearTimeout(previous.timer);
     }
     setCollects((current) => current.filter((item) => item.record.id !== id));
+    const token = ++deleteTokenRef.current;
+    const saved = beginCollectDeletion(id, Date.now() + DELETE_UNDO_MS);
     const timer = setTimeout(() => {
-      setUndoableDelete((current) => (current?.view.record.id === id ? null : current));
-      void finalizeDelete(view);
+      if (pendingRef.current?.token !== token) return;
+      pendingRef.current = null;
+      setUndoableDelete(null);
+      void finalizeDelete(view, saved);
     }, DELETE_UNDO_MS);
-    setUndoableDelete({ view, timer });
+    pendingRef.current = { token, view, timer, saved };
+    setUndoableDelete(view);
     setFeedback(null);
+    void saved.catch((err) => {
+      if (!mountedRef.current || pendingRef.current?.token !== token) return;
+      clearTimeout(timer);
+      pendingRef.current = null;
+      setUndoableDelete(null);
+      setFeedback({ status: "error", message: collectErrorToMessage(err) });
+      void refresh();
+    });
   };
 
-  const undoDelete = () => {
-    if (!undoableDelete) return;
-    clearTimeout(undoableDelete.timer);
-    const view = undoableDelete.view;
+  const undoDelete = async () => {
+    const pending = pendingRef.current;
+    if (!pending) return;
+    const requestedAt = Date.now();
+    clearTimeout(pending.timer);
+    pendingRef.current = null;
     setUndoableDelete(null);
-    setCollects((current) =>
-      [...current, view].sort((a, b) => b.record.createdAt - a.record.createdAt)
-    );
+    try {
+      const intentId = await pending.saved;
+      if (!await cancelCollectDeletion(pending.view.record.id, intentId, requestedAt)) throw new Error("删除状态已变化，请重新查看图库。");
+      if (mountedRef.current) setFeedback({ status: "success", message: "已撤销删除。" });
+    } catch (err) {
+      if (mountedRef.current) setFeedback({ status: "error", message: err instanceof Error ? err.message : collectErrorToMessage(err) });
+    } finally {
+      if (mountedRef.current) await refresh();
+    }
   };
 
   const handleConfirmClearAll = async () => {
-    setConfirmClear(false);
+    if (busyRef.current || !confirmClearIds) return;
+    const ids = confirmClearIds;
+    setConfirmClearIds(null);
+    busyRef.current = true;
+    setBusy(true);
     // 清空会移除所有卡片：先落定待撤销删除，避免撤销恢复出已清空的记录。
-    if (undoableDelete) {
-      clearTimeout(undoableDelete.timer);
+    const pending = pendingRef.current;
+    if (pending) {
+      clearTimeout(pending.timer);
+      pendingRef.current = null;
       setUndoableDelete(null);
     }
     try {
-      await clearCollects();
-      for (const url of urlsRef.current) URL.revokeObjectURL(url);
-      urlsRef.current = [];
-      setCollects([]);
-      setSectionState("empty");
-      setFeedback({ status: "success", message: "已清空全部收录。" });
+      // 与进行中的意图写入串行，避免清空后又留下撤销期标记。
+      if (pending) await pending.saved.catch(() => {});
+      const result = await deleteCollects(ids);
+      if (mountedRef.current) setFeedback({
+        status: "success", warning: result.retainedLegacyCopies > 0,
+        message: result.retainedLegacyCopies
+          ? "所选收录已清空；存在归属待确认的历史 AI 副本，已保留。"
+          : "已清空确认时的收录及关联 AI 副本。",
+      });
     } catch (err) {
-      setFeedback({ status: "error", message: collectErrorToMessage(err) });
+      if (mountedRef.current) {
+        setNeedsRetry(true);
+        setFeedback({ status: "error", message: collectErrorToMessage(err) });
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setBusy(false);
+        await refresh();
+      }
     }
   };
 
@@ -258,7 +379,10 @@ function CollectsSection() {
         )}
       </p>
       {sectionState === "available" && collects.length > 0 && (
-        <button onClick={() => setConfirmClear(true)} className="min-h-11 px-1 text-[11px] text-[var(--muted)] transition hover:text-[var(--coral-deep)]">
+        <button disabled={busy} onClick={() => setConfirmClearIds([...new Set([
+          ...collects.map((view) => view.record.id),
+          ...(pendingRef.current ? [pendingRef.current.view.record.id] : []),
+        ])])} className="min-h-11 px-1 text-[11px] text-[var(--muted)] transition hover:text-[var(--coral-deep)] disabled:opacity-55">
           清空全部
         </button>
       )}
@@ -296,6 +420,7 @@ function CollectsSection() {
                   </p>
                   <button
                     onClick={() => handleDelete(record.id)}
+                    disabled={busy}
                     aria-label="删除这条收录（5 秒内可撤销）"
                     className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-[#b6b3a5] transition hover:bg-[var(--coral-soft)] hover:text-[var(--coral-deep)]"
                   >
@@ -337,7 +462,7 @@ function CollectsSection() {
           <p role="status" className="flex-1 text-xs text-[var(--muted)]">已删除 1 条收录。</p>
           <button
             type="button"
-            onClick={undoDelete}
+            onClick={() => void undoDelete()}
             className="min-h-11 rounded-full bg-[var(--coral-soft)] px-4 text-xs font-medium text-[var(--coral-deep)] transition hover:shadow-[var(--neu-out-sm)]"
           >
             撤销
@@ -347,18 +472,23 @@ function CollectsSection() {
 
       {feedback && (
         <div className="mt-3">
-          <StatusRegion status={feedback.status} severity={feedback.status} message={feedback.message} />
+          <StatusRegion status={feedback.status} severity={feedback.warning ? "warning" : feedback.status} message={feedback.message} />
         </div>
+      )}
+      {needsRetry && (
+        <button type="button" onClick={() => void retryCleanup()} className="mt-3 min-h-11 rounded-full bg-[var(--coral-soft)] px-4 text-xs font-medium text-[var(--coral-deep)]">
+          重试清理
+        </button>
       )}
 
       <ConfirmDialog
-        open={confirmClear}
+        open={confirmClearIds !== null}
         title="清空全部收录？"
-        description={`将永久删除本浏览器中的 ${collects.length} 张收录图片。`}
+        description={`将删除本浏览器中已选的 ${confirmClearIds?.length ?? 0} 条收录及可确认关联的 AI 副本。独立编辑作品和 AR 配置保留。`}
         confirmLabel="清空"
         destructive
         onConfirm={() => void handleConfirmClearAll()}
-        onCancel={() => setConfirmClear(false)}
+        onCancel={() => setConfirmClearIds(null)}
       />
     </div>
   );

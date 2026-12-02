@@ -10,6 +10,7 @@ import {
 import { applyRenewedCookies, requireUserWithRenewal } from "@/lib/auth/http";
 import { getRateLimiter } from "@/lib/rate-limit";
 import { guestIdentityFromHeaders } from "@/lib/ai-quota";
+import { readJsonObject, requestBodyErrorDetails } from "@/lib/request-body";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -91,22 +92,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // ── 1. 体积预检：先看头，再读体 ──
-  const declaredLength = Number.parseInt(req.headers.get("content-length") ?? "", 10);
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
-    return NextResponse.json(
-      { error: `图片过大，请压缩到 ${Math.floor(MAX_BODY_BYTES / (1024 * 1024))}MB 以内` },
-      { status: 413 }
-    );
-  }
-
+  // ── 1. 先按实际读取字节限额，再解析 JSON ──
   let body: Record<string, unknown>;
   try {
-    const parsed: unknown = await req.json();
-    if (!parsed || typeof parsed !== "object") throw new Error("body must be object");
-    body = parsed as Record<string, unknown>;
-  } catch {
-    return NextResponse.json({ error: "请求体不是合法 JSON" }, { status: 400 });
+    body = await readJsonObject(req, { maxBytes: MAX_BODY_BYTES, scope: "nail-matte" });
+  } catch (err) {
+    const failure = requestBodyErrorDetails(err, { degradedRateLimit: true });
+    return NextResponse.json(failure.body, failure.init);
   }
 
   // ── 2. 参数校验（只读四个白名单字段，其余忽略）──
@@ -151,11 +143,13 @@ export async function POST(req: NextRequest) {
 
   // ── 3. 身份与限流（复用现有配额体系，不新建鉴权）──
   const session = requireUserWithRenewal(req);
+  const respond = (body: unknown, init?: Parameters<typeof NextResponse.json>[1]) =>
+    applyRenewedCookies(NextResponse.json(body, init), session);
   const user = session?.user ?? null;
   const identity = user ? `user:${user.id}` : guestIdentityFromHeaders(req.headers);
   const limit = getRateLimiter().consume("nailMatte", identity);
   if (!limit.ok) {
-    return NextResponse.json(
+    return respond(
       {
         degraded: true,
         reason: "rate_limited",
@@ -182,7 +176,7 @@ export async function POST(req: NextRequest) {
     }
     // 内部异常原文不外泄，只写服务端日志。
     console.error("[nail-matte] unexpected error:", err);
-    return NextResponse.json(
+    return respond(
       { degraded: true, reason: "upstream_error", error: "抠图服务暂时不可用" },
       { status: 502 }
     );

@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AppShell } from "@/components/AppShell";
+import { AuthResponseError, readAuthResponse } from "@/lib/auth/client-response";
 
 type Status = "idle" | "loading" | "error";
 
@@ -58,7 +59,7 @@ function LoginForm() {
     // 探测微信登录配置状态
     let cancelled = false;
     fetch("/api/auth/oauth/wechat/status")
-      .then((resp) => resp.json())
+      .then((resp) => readAuthResponse<{ configured?: boolean }>(resp))
       .then((data) => {
         if (!cancelled) setWechatConfigured(Boolean(data?.configured));
       })
@@ -89,8 +90,8 @@ function LoginForm() {
     setCaptchaInput("");
     try {
       const resp = await fetch("/api/auth/captcha");
-      const data = await resp.json();
-      if (!resp.ok || !data?.id || !data?.dataUrl) throw new Error("人机验证加载失败");
+      const data = await readAuthResponse<{ id: string; dataUrl: string }>(resp);
+      if (!data.id || !data.dataUrl) throw new Error("人机验证加载失败");
       setCaptchaId(data.id);
       setCaptchaUrl(data.dataUrl);
       setCaptchaVisible(true);
@@ -121,18 +122,15 @@ function LoginForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone, captchaId, captchaAnswer: captchaInput }),
       });
-      const data = await resp.json();
-      if (!resp.ok) {
-        // 人机验证失败：刷新图形验证码重新输入
-        if (resp.status === 400 && data?.error?.includes("人机验证")) {
-          await fetchCaptcha();
-        }
-        throw new Error(data?.error || `请求失败 (${resp.status})`);
-      }
+      const data = await readAuthResponse<{ devCode?: string }>(resp);
       if (data?.devCode) setDevCode(data.devCode as string);
       setCaptchaVisible(false);
       startCountdown();
     } catch (err) {
+      // 人机验证失败时继续刷新图形验证码，保留服务端业务提示。
+      if (err instanceof AuthResponseError && err.status === 400 && err.message.includes("人机验证")) {
+        await fetchCaptcha();
+      }
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setStatus("idle");
@@ -149,8 +147,7 @@ function LoginForm() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone, code }),
       });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data?.error || `请求失败 (${resp.status})`);
+      await readAuthResponse(resp);
       router.push("/account");
       router.refresh();
     } catch (err) {

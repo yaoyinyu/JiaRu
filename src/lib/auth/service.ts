@@ -6,6 +6,7 @@ import {
   CODE_MAX_ATTEMPTS,
   CODE_RESEND_INTERVAL_MS,
   CODE_TTL_MS,
+  assertSmsDeliveryAvailable,
   deliverSmsCode,
   generateCode,
   hashCode,
@@ -236,27 +237,32 @@ export function createAuthService(db: UserDb, config: AuthConfig) {
     }
 
     const now = Date.now();
-    const latest = db.getLatestCode(phone, "login");
-    if (latest && now - latest.created_at < CODE_RESEND_INTERVAL_MS) {
-      throw new AuthError("code_throttled", "验证码发送过于频繁，请 60 秒后再试", 429);
-    }
-    const dayCount = db.countCodesToday(phone, todayString(now));
-    if (dayCount >= CODE_DAILY_LIMIT) {
-      throw new AuthError("code_daily_limit", "今日验证码已用完，请明天再试", 429);
-    }
-
     const code = generateCode();
-    const { mode } = await deliverSmsCode(phone, code, clientIp);
-    db.insertCode({
-      phone,
-      purpose: "login",
-      code_hash: hashCode(code),
-      expires_at: now + CODE_TTL_MS,
-      attempts: 0,
-      created_at: now,
-      day: todayString(now),
+    let codeId = 0;
+    // 发送前同步预留，避免等待供应商期间并发穿过号码节流和日上限。
+    db.transaction(() => {
+      const latest = db.getLatestCode(phone, "login");
+      if (latest && now - latest.created_at < CODE_RESEND_INTERVAL_MS) {
+        throw new AuthError("code_throttled", "验证码发送过于频繁，请 60 秒后再试", 429);
+      }
+      if (db.countCodesToday(phone, todayString(now)) >= CODE_DAILY_LIMIT) {
+        throw new AuthError("code_daily_limit", "今日验证码已用完，请明天再试", 429);
+      }
+      assertSmsDeliveryAvailable(clientIp);
+      db.insertCode({
+        phone, purpose: "login", code_hash: hashCode(code),
+        expires_at: now + CODE_TTL_MS, attempts: 0, created_at: now, day: todayString(now),
+      });
+      codeId = db.getLatestCode(phone, "login")!.id;
     });
-    return { devCode: mode === "dev" ? code : null };
+    try {
+      const { mode } = await deliverSmsCode(phone, code, clientIp);
+      return { devCode: mode === "dev" ? code : null };
+    } catch (err) {
+      // 超时可能已产生费用，保留计数与冷却；失败验证码立即作废。
+      db.markCodeConsumed(codeId, Date.now());
+      throw err;
+    }
   }
 
   /**

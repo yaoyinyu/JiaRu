@@ -1,7 +1,7 @@
 # 甲如美甲纹理正式模型目标
 
-更新日期：2026-11-25
-活动：在隔离真实相机中验证甲根纹理和逐指贴合质量
+更新日期：2026-12-02
+活动：冻结端点与侧缘联合监督计划并完成零推理可达性预检
 发布门：PRODUCT HOLD
 
 ## 目标
@@ -20,14 +20,13 @@
 
 ## 当前状态
 
-- **发布与审计**：浏览器业务模型为 `nail-texture-seg-geometry64-browser-aa4-v2`，生产 manifest 为 `deployed`、WASM 单后端。2026-11-23 completion audit v3 为18门通过6项，`releaseIdentity=null`、`decision=hold`；业务加载状态与商用完成状态分开记录。见[发布审计](../model/reports/ar-alpha-edge-change-v6/release-audit-20261123.json)。
-- **真值与开发质量**：现行真值v5/范围v3为100名义文件、634甲、一个已登记来源组。等权局部几何侧缘头同来源五折严格397/634，低于539/634；两端逐像素头首折98/115。当前候选尚未通过完整开发质量门。
-- **浏览器上传链**：100张开发图的634甲均一一匹配，原图2px严格0/634、平均Boundary IoU 0.316；同ROI迁移冻结五折侧缘轮廓为397/634并保留原通过248甲，属于开发迁移对照。见[全量重放](../model/reports/ar-dual-resolution-development-v2/quality-replay.json)和[迁移重放](../model/reports/ar-browser-contour-transfer-v3/replay.json)。
-- **产品纹理能力**：按画面倍率调整的1–2px甲根颜色保护和放大纹理侧缘保护已接入生产渲染默认路径；隔离Chromium及冻结开发输入已验证，真实相机逐指画质、长会话和移动真机成本仍待验收。见[甲根颜色重放](../model/reports/ar-root-quality-first-v7/replay.json)和[侧缘保护重放](../model/reports/ar-alpha-edge-change-v6/replay.json)。
-- **真实输入与来源**：20图115甲的人工局部修边盲测载体已冻结，等待实际操作者导出记录。卖家素材中可直接核验图对已结项；9张候选仍待上游拍摄/父组凭证和完整mask准入，独立校准及全新正负发布留出尚待建立。
-- **运行时与AR验收**：生产纹理识别使用WASM；完整分类链及真实首折保真仍按现行数值门复核。AR手势M1–M3和CPU材质Worker均为默认关闭候选，桌面工程证据已取得，真人实拍、四类移动真机、Beta及同身份回滚证据仍待完成。
+- **发布与审计**：浏览器业务模型为 `nail-texture-seg-geometry64-browser-aa4-v2`，生产 manifest 为 `deployed`、WASM 单后端。2026-11-30 重跑 completion audit v3，18门通过6项，`releaseIdentity=null`、`decision=hold`。见[最新发布审计](../model/reports/nail-texture-release-audit-20261130-v1.json)。
+- **真值与开发质量**：现行真值 v5/范围 v3 为100名义图、634甲；严格五折397/634，低于539门。自动候选仍为364/516。第136轮侧缘优先加权配对训练已完成：加权臂较 pooled 对照新增4甲、丢16甲，净少12甲（双侧配对 p=0.0118179），该加权路线已关闭。第136轮逐像素重建覆盖516枚稳定甲身份、1548条分区记录，独立复验逐字节一致。侧缘8px真值辅助上限对照为398/516（较基线净增34），但平均 Boundary IoU 增益0.01118且甲外透明度增加111,988单位，质量门未通过，不晋升为模型候选。见[范围核验](../model/reports/native-roster-634-gap-20261130-v1/receipt.json)、[当前候选](../model/reports/native-ends-displacement-cap-20261130-v1/replay.json)、[第136轮配对评估](../model/reports/native-ends-side-priority-score-20261202-v5/report.json)、[逐像素重建](../model/reports/native-ends-priority-unproposed-pixels-20261202-v13/report.json)及[侧缘上限评估](../model/reports/native-ends-side-priority-oracle-20261202-v2/report.json)。
+- **浏览器上传链**：100张开发图的634甲均一一匹配，原图2px严格0/634、平均Boundary IoU 0.316；同ROI迁移冻结五折侧缘轮廓为397/634并保留原通过248甲。519枚非首折开发甲中，提取前90.75%的缺失透明度仍落在二值遮罩外，已核方向的18甲甲根为91.38%、甲尖为90.78%。见[全量上传](../model/reports/ar-dual-resolution-development-v2/quality-replay.json)、[迁移对照](../model/reports/ar-browser-contour-transfer-v3/replay.json)及[原图像素归因](../model/reports/ar-upload-mask-alpha-attribution-v1/replay.json)。
+- **产品纹理能力**：按画面倍率调整的1–2px甲根颜色保护和放大纹理侧缘保护已接入。165.jpg在软件WebGL可用时4枚模型纹理甲尖方向及指位均正确；确认补位功能后，两次独立上传复现默认应用4枚、单独勾选后应用5枚，均可撤销。无可用WebGL的既有对照仍有4枚反向并进入方向复核。见[甲根颜色重放](../model/reports/ar-root-quality-first-v7/replay.json)、[侧缘保护](../model/reports/ar-alpha-edge-change-v6/replay.json)、[逐甲方向对照](../model/reports/ar-reference-direction-graphics-20261128-v2/comparison-replay.json)及[补位应用重放](../model/reports/ar-reference-geometry-confirmation-20261128-v1/replay.json)。
+- **真实输入与来源**：20图115甲的人工局部修边盲测包已冻结，尚无操作者提交记录（0/115）。卖家素材的直接图对队列已结项；9张来源候选仍待外部拍摄/父组凭证，当前0张完成来源核验或获训练资格。独立校准及全新正负发布留出尚待建立。见[盲测包状态](../model/reports/contour-local-gesture-blind-v2/bundle.json)、[九张候选来源核验](../model/reports/seller-lead-parent-recall-v2/nine-candidate-provenance-v1.json)及[来源队列结项](../model/reports/seller-lead-parent-recall-v2/whole-original-source-closeout-v1.json)。
+- **运行时与AR验收**：生产纹理识别使用WASM。遮罩约束的局部补画在166.jpg、167.jpg各第4枚诊断中减少约70和51个百分点甲根漏贴。锁定参数后，另7张同来源开发图、30甲全部未触发，两档RGBA均与基线相同；未取得新增补画正例，候选维持试验状态。真机、Beta及同身份回滚证据待补。见[局部补画诊断](../model/reports/ar-root-proximal-fill-20261128-v1/replay.json)和[开发图重放](../model/reports/ar-root-fill-independent-20261128-v2/replay-v3.json)。
 
 ## 下一步计划
 
-1. **完成唯一活动里程碑：隔离真实相机逐指验收。** 使用获准真实美甲参考图完成上传、提取和指位匹配，采集一次实际手背相机序列，覆盖正面、靠近、横移与侧转；输出绑定当前源码和纹理身份的验收记录及整屏证据，逐指核对甲根花纹、两侧贴合、甲尖方向、皮肤溢出和相邻帧颜色，并记录帧率与长会话稳定性。
-2. **按验收结果进入单一分支。** 通过后，再依次推进新来源几何复验、独立校准/正负留出、完整运行时、真机/Beta和同身份回滚门；若出现局部画质回退，保留真实证据并回到冻结开发上传产物定位对应甲根、侧缘或甲尖损失，修复后重验同一活动。人工盲测和来源凭证补全作为外部输入就绪后的支撑证据，不另起并行活动目标。
+冻结新的端点与侧缘联合监督配对计划，绑定第136轮当前状态、现有冻结训练快照和独立输出目录；只读预检须先给出零推理可达上限与余量，并核对完整逐甲分母、训练资格、受保护角色和预算。配对臂采用 pooled 对照与 joint arm，保持初始化、顺序和步数一致，硬门包括甲根/甲尖甲外透明度及原通过零丢失。只有全部预检通过才启动配对训练；可达性不足或任一资格、分母、预算合同失败即关闭该配方并保留失败与已消费预算。自动候选364/516继续作为比较基准。

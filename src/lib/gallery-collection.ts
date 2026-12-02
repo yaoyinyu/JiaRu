@@ -14,6 +14,10 @@
  *   业务逻辑（记录结构、排序、增删清空）由注入式内存 store 单测覆盖。
  */
 
+import { CollectDeletionPendingError, deleteCollectedCopies, type CollectDeletionResult } from "./collect-deletion.ts";
+import { collectDeletionIntentId, deletedWork, getCollectDeletionJournal, notifyGalleryChange, readCollectDeletions, type CollectDeletionJournal } from "./gallery-deletion-state.ts";
+import { getWritableWorkItemStore, type WorkItemStore } from "./work-items.ts";
+
 export type GalleryCollectSource = {
   /** 生成引擎标识（如 agnes / seedream-pro / seedream-lite），收录场景必填。 */
   engine: string;
@@ -80,6 +84,7 @@ export function collectUnavailableMessage(reason: CollectUnavailableReason): str
  * 识别 CollectUnavailableError 与常见浏览器存储错误名，其余归为 unknown。
  */
 export function collectErrorToMessage(err: unknown): string {
+  if (err instanceof CollectDeletionPendingError) return err.message;
   if (err instanceof CollectUnavailableError) {
     return collectUnavailableMessage(err.reason);
   }
@@ -191,12 +196,24 @@ let cachedDefault: GalleryCollectStore | null | undefined;
 
 /** 取当前生效的收录 store（读取路径）：测试注入 > 原生 IndexedDB > no-op。 */
 export function getCollectStore(): GalleryCollectStore {
-  if (storeOverride) return storeOverride;
   if (cachedDefault === undefined) {
     cachedDefault = createIndexedDbCollectStore() ?? createNoopCollectStore();
   }
-  const store = cachedDefault;
-  return store ?? createNoopCollectStore();
+  const store = storeOverride ?? cachedDefault ?? createNoopCollectStore();
+  return {
+    ...store,
+    async get(id) {
+      const record = await store.get(id);
+      const receipts = await readCollectDeletions();
+      return record && !receipts.some((receipt) => receipt.id === id) ? record : null;
+    },
+    async getAll() {
+      const records = await store.getAll();
+      const receipts = await readCollectDeletions();
+      const deleted = new Set(receipts.map((receipt) => receipt.id));
+      return records.filter((record) => !deleted.has(record.id));
+    },
+  };
 }
 
 /** 测试专用：注入/清除（传 null）store 覆盖。 */
@@ -262,26 +279,156 @@ export async function addCollect(
   if (!verified) {
     throw new CollectUnavailableError("unknown", "收录写入验证失败");
   }
+  notifyGalleryChange();
   return record;
 }
 
 /** 列出全部收录，按创建时间降序（最新在前）。读取路径无存储时返回空。 */
 export async function listCollects(
-  store: GalleryCollectStore = getCollectStore()
+  store: GalleryCollectStore = getCollectStore(),
+  journal?: CollectDeletionJournal | null
 ): Promise<GalleryCollectRecord[]> {
   const records = await store.getAll();
-  return [...records].sort((a, b) => b.createdAt - a.createdAt);
+  const deleted = new Set((await readCollectDeletions(journal)).map((receipt) => receipt.id));
+  return records.filter((record) => !deleted.has(record.id)).sort((a, b) => b.createdAt - a.createdAt);
 }
 
-/** 删除单条收录。存储不可用时抛出 CollectUnavailableError。 */
+export type CollectDeletionOptions = {
+  works?: WorkItemStore;
+  journal?: CollectDeletionJournal;
+  requireIntent?: boolean;
+  intentId?: string;
+};
+
+/** 撤销期只保存编号与期限；重开页面后仍可按期限继续清理。 */
+export async function beginCollectDeletion(
+  id: string, undoUntil: number, journal: CollectDeletionJournal | null = getCollectDeletionJournal()
+): Promise<string> {
+  if (!journal) throw new CollectUnavailableError("indexed_db_missing");
+  const intentId = await journal.schedule(id, undoUntil);
+  if (!intentId) throw new CollectDeletionPendingError();
+  notifyGalleryChange();
+  return intentId;
+}
+
+export async function cancelCollectDeletion(
+  id: string, intentId: string, requestedAt = Date.now(), journal: CollectDeletionJournal | null = getCollectDeletionJournal()
+): Promise<boolean> {
+  if (!journal) throw new CollectUnavailableError("indexed_db_missing");
+  const cancelled = await journal.cancel(id, intentId, requestedAt);
+  if (cancelled) notifyGalleryChange();
+  return cancelled;
+}
+
+function deletionStores(store?: GalleryCollectStore, options: CollectDeletionOptions = {}) {
+  const collects = resolveWriteStore(store);
+  const journal = options.journal ?? getCollectDeletionJournal();
+  if (!journal) throw new CollectUnavailableError("indexed_db_missing");
+  const works = options.works ?? getWritableWorkItemStore();
+  return { collects, works, journal };
+}
+
+/** 删除单条收录及能确认关联的 AI 副本；持久标记先于实际删除。 */
 export async function deleteCollect(
   id: string,
-  store?: GalleryCollectStore
-): Promise<void> {
-  await resolveWriteStore(store).delete(id);
+  store?: GalleryCollectStore,
+  options?: CollectDeletionOptions
+): Promise<CollectDeletionResult> {
+  const { collects, works, journal } = deletionStores(store, options);
+  let intentId: string;
+  if (options?.requireIntent) {
+    if (!options.intentId || !await journal.claim(id, options.intentId, Date.now())) return { retainedLegacyCopies: 0 };
+    intentId = options.intentId;
+  } else {
+    intentId = await journal.mark(id);
+  }
+  return deleteCollectedCopies(id, collects, works, journal, intentId);
 }
 
-/** 清空全部收录。存储不可用时抛出 CollectUnavailableError。 */
-export async function clearCollects(store?: GalleryCollectStore): Promise<void> {
-  await resolveWriteStore(store).clear();
+/** 固定清空快照，清理期间新加入的记录保留。 */
+export async function deleteCollects(
+  ids: readonly string[],
+  store?: GalleryCollectStore,
+  options?: CollectDeletionOptions
+): Promise<CollectDeletionResult> {
+  const { collects, works, journal } = deletionStores(store, options);
+  const uniqueIds = [...new Set(ids)];
+  const marked = new Map<string, string>();
+  let failed = false;
+  for (const id of uniqueIds) {
+    try {
+      marked.set(id, await journal.mark(id));
+    } catch {
+      failed = true;
+    }
+  }
+  notifyGalleryChange();
+  let retainedLegacyCopies = 0;
+  for (const [id, intentId] of marked) {
+    try {
+      const result = await deleteCollectedCopies(id, collects, works, journal, intentId);
+      retainedLegacyCopies += result.retainedLegacyCopies;
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) throw new CollectDeletionPendingError("部分收录删除未完成，已隐藏记录可重试；仍显示的收录请重新选择删除");
+  return { retainedLegacyCopies };
+}
+
+/** 清空调用时的收录快照，同时保护独立作品。 */
+export async function clearCollects(
+  store?: GalleryCollectStore,
+  options?: CollectDeletionOptions
+): Promise<CollectDeletionResult> {
+  const target = resolveWriteStore(store);
+  const records = await target.getAll();
+  return deleteCollects(records.map((record) => record.id), target, options);
+}
+
+/** 页面挂载或回到前台时续做失败删除；失败记录保持隐藏并返回待处理数量。 */
+export async function resumeCollectDeletions(
+  store?: GalleryCollectStore,
+  options?: CollectDeletionOptions
+): Promise<{
+  pending: number; nextAttemptAt?: number; retainedLegacyCopies: number;
+  undoable?: { record: GalleryCollectRecord; undoUntil: number; intentId: string };
+}> {
+  const journal = options?.journal ?? getCollectDeletionJournal();
+  if (!journal) return { pending: 0, retainedLegacyCopies: 0 };
+  const receipts = await journal.getAll();
+  if (!receipts.length) return { pending: 0, retainedLegacyCopies: 0 };
+  const deps = deletionStores(store, { ...options, journal });
+  // 写入可能在删除完成后落盘，再遇到写后校验故障；重新检查精简凭据覆盖的副本。
+  const works = await deps.works.getAll();
+  const now = Date.now();
+  const scheduled = receipts.filter((receipt) => (receipt.undoUntil ?? 0) > now);
+  const pending = receipts.filter((receipt) => (receipt.undoUntil ?? 0) <= now
+    && (!receipt.complete || works.some((item) => deletedWork(item, [receipt]))));
+  let failed = 0;
+  let retainedLegacyCopies = 0;
+  for (const receipt of pending) {
+    try {
+      // 与撤销在同一账本事务内争用；已取消的旧快照不会重新创建删除意图。
+      const intentId = collectDeletionIntentId(receipt);
+      if (!await journal.claim(receipt.id, intentId, now)) continue;
+      const result = await deleteCollectedCopies(receipt.id, deps.collects, deps.works, journal, intentId);
+      retainedLegacyCopies += result.retainedLegacyCopies;
+    } catch {
+      failed += 1;
+    }
+  }
+  let undoable: { record: GalleryCollectRecord; undoUntil: number; intentId: string } | undefined;
+  for (const receipt of [...scheduled].sort((a, b) => b.startedAt - a.startedAt)) {
+    const record = await deps.collects.get(receipt.id);
+    if (record) {
+      undoable = { record, undoUntil: receipt.undoUntil!, intentId: collectDeletionIntentId(receipt) };
+      break;
+    }
+  }
+  return {
+    pending: failed, retainedLegacyCopies,
+    ...(scheduled.length ? { nextAttemptAt: Math.min(...scheduled.map((receipt) => receipt.undoUntil!)) } : {}),
+    ...(undoable ? { undoable } : {}),
+  };
 }

@@ -9,8 +9,8 @@
 * **所有 CUDA 调用都在主线程**。模型在主线程加载、在主线程推理；HTTP 服务跑在
   子线程里，只负责收包和回收结果。原因：quantized（TinyGemm）模型跨线程推理会
   直接报 `fatal : Memory allocation failure`，实测必现。
-* GPU 并发固定为 1：队列深度 1，正在推理时新请求立即 503（busy），由调用方
-  （Next.js 路由）回退浏览器本地路径，不排队堆积。
+* GPU 并发固定为 1，队列深度 1；读取前预留执行或等待位置，容量满时立即
+  503（busy），由调用方（Next.js 路由）回退浏览器本地路径。
 * 不落盘：图片只在内存里解码，alpha 以 data URI 返回。命令行模式的 matting.py
   才写文件，那是人工调试用的。
 
@@ -30,11 +30,14 @@ import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from matting import DEFAULT_MAX_PIXELS, DEFAULT_MODEL, MatteEngine, decode_image, log
 
 MAX_BODY_BYTES = 12 * 1024 * 1024
+MAX_IMAGE_SIDE = 4096
+MAX_IMAGE_PIXELS = MAX_IMAGE_SIDE * MAX_IMAGE_SIDE
+BODY_READ_TIMEOUT_S = 30.0
 JOB_TIMEOUT_S = 120.0
 STATE: dict[str, Any] = {}
 
@@ -42,9 +45,9 @@ STATE: dict[str, Any] = {}
 class Job:
     """一次推理请求。字段由 HTTP 线程填，由主线程消费。"""
 
-    __slots__ = ("image", "task", "query", "boxes", "done", "result", "error")
+    __slots__ = ("image", "task", "query", "boxes", "done", "result", "error", "release_slot")
 
-    def __init__(self, image, task: str, query: str, boxes):
+    def __init__(self, image, task: str, query: str, boxes, release_slot: Callable[[], None] | None = None):
         self.image = image
         self.task = task
         self.query = query
@@ -52,6 +55,7 @@ class Job:
         self.done = threading.Event()
         self.result: dict[str, Any] | None = None
         self.error: BaseException | None = None
+        self.release_slot = release_slot
 
 
 def worker_loop(jobs: "queue.Queue[Job | None]", engine: MatteEngine) -> None:
@@ -67,12 +71,39 @@ def worker_loop(jobs: "queue.Queue[Job | None]", engine: MatteEngine) -> None:
             job.error = exc
             log(f"推理失败：{type(exc).__name__}: {exc}")
         finally:
-            job.image = None
-            job.done.set()
+            try:
+                if job.image is not None:
+                    job.image.close()
+            finally:
+                job.image = None
+                if job.release_slot is not None:
+                    job.release_slot()
+                    job.release_slot = None
+                job.done.set()
 
 
 def json_bytes(payload: dict[str, Any]) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
+def read_request_body(handler: BaseHTTPRequestHandler, length: int) -> bytearray:
+    """限制总读取时间；read1 每轮最多执行一次底层读取，避免慢速分块续命。"""
+    deadline = time.monotonic() + BODY_READ_TIMEOUT_S
+    old_timeout = handler.connection.gettimeout()
+    body = bytearray()
+    try:
+        while len(body) < length:
+            remaining_time = deadline - time.monotonic()
+            if remaining_time <= 0:
+                raise TimeoutError("请求体读取超时")
+            handler.connection.settimeout(remaining_time)
+            chunk = handler.rfile.read1(min(64 * 1024, length - len(body)))
+            if not chunk:
+                raise ValueError("请求长度与内容不一致")
+            body.extend(chunk)
+        return body
+    finally:
+        handler.connection.settimeout(old_timeout)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -147,7 +178,15 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(HTTPStatus.UNAUTHORIZED, {"error": "token 无效"})
             return
 
-        length = int(self.headers.get("Content-Length") or 0)
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
+            self.reply(HTTPStatus.BAD_REQUEST, {"error": "请求长度无效"})
+            return
+        declared = lengths[0].lstrip("0") or "0"
+        if len(declared) > len(str(MAX_BODY_BYTES)):
+            self.reply(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "请求体过大，请先压缩图片"})
+            return
+        length = int(declared)
         if length <= 0:
             self.reply(HTTPStatus.BAD_REQUEST, {"error": "缺少请求体"})
             return
@@ -158,66 +197,79 @@ class Handler(BaseHTTPRequestHandler):
             )
             return
 
+        if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+            self.reply(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "请求编码不支持"})
+            return
+
+        # 保留一个执行任务和一个等待任务的容量；在读取和解码前占位。
+        slots = STATE["ingress"]
+        if not slots.acquire(blocking=False):
+            self.reply(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "服务繁忙，请稍后重试", "busy": True, "retryAfterSeconds": 3})
+            return
+        transferred = False
+        image = None
         try:
-            payload = json.loads(self.rfile.read(length))
-        except Exception:  # noqa: BLE001
-            self.reply(HTTPStatus.BAD_REQUEST, {"error": "请求体不是合法 JSON"})
-            return
+            try:
+                payload = json.loads(read_request_body(self, length))
+            except TimeoutError:
+                self.reply(HTTPStatus.REQUEST_TIMEOUT, {"error": "上传超时，请重试"})
+                return
+            except Exception:  # noqa: BLE001
+                self.reply(HTTPStatus.BAD_REQUEST, {"error": "请求体不是合法 JSON"})
+                return
+            if not isinstance(payload, dict):
+                self.reply(HTTPStatus.BAD_REQUEST, {"error": "请求体必须是 JSON 对象"})
+                return
 
-        source = payload.get("image") or payload.get("imagePath") or ""
-        if not source:
-            self.reply(HTTPStatus.BAD_REQUEST, {"error": "缺少 image（data URI）或 imagePath"})
-            return
-
-        task = str(payload.get("task") or "matting")
-        if task not in {"matting", "segmentation", "visual_prompt"}:
-            self.reply(HTTPStatus.BAD_REQUEST, {"error": "task 只支持 matting / segmentation / visual_prompt"})
-            return
-
-        boxes = payload.get("boxes") or None
-        if boxes is not None and (
-            not isinstance(boxes, list) or any(not isinstance(b, list) or len(b) != 4 for b in boxes)
-        ):
-            self.reply(HTTPStatus.BAD_REQUEST, {"error": "boxes 需要 [[x1,y1,x2,y2], ...]"})
-            return
-
-        try:
-            image = decode_image(source)
-        except Exception as exc:  # noqa: BLE001
-            self.reply(HTTPStatus.BAD_REQUEST, {"error": f"图片无法解码：{type(exc).__name__}"})
-            return
-        if max(image.width, image.height) > 4096:
-            self.reply(
-                HTTPStatus.BAD_REQUEST,
-                {"error": f"图片长边 {max(image.width, image.height)} 超过 4096，请先缩放"},
-            )
-            return
-
-        job = Job(image, task, str(payload.get("query") or "nails"), boxes)
-        try:
-            STATE["jobs"].put_nowait(job)
-        except queue.Full:
-            self.reply(
-                HTTPStatus.SERVICE_UNAVAILABLE,
-                {"error": "服务正在处理另一张图片，请稍后重试或使用本地抠图", "busy": True, "retryAfterSeconds": 3},
-            )
-            return
-
-        if not job.done.wait(timeout=JOB_TIMEOUT_S):
-            self.reply(HTTPStatus.GATEWAY_TIMEOUT, {"error": "推理超时", "busy": True})
-            return
-        if job.error is not None:
-            self.reply(
-                HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": f"推理失败：{type(job.error).__name__}"},
-            )
-            return
-
-        engine: MatteEngine = STATE["engine"]
-        result = job.result or {}
-        result["model"] = engine.model_dir.name
-        result["quant"] = engine.quant
-        self.reply(HTTPStatus.OK, result)
+            source = payload.get("image") or payload.get("imagePath") or ""
+            if not isinstance(source, str) or not source:
+                self.reply(HTTPStatus.BAD_REQUEST, {"error": "缺少 image（data URI）或 imagePath"})
+                return
+            task = str(payload.get("task") or "matting")
+            if task not in {"matting", "segmentation", "visual_prompt"}:
+                self.reply(HTTPStatus.BAD_REQUEST, {"error": "task 只支持 matting / segmentation / visual_prompt"})
+                return
+            boxes = payload.get("boxes") or None
+            if boxes is not None and (
+                not isinstance(boxes, list) or any(not isinstance(b, list) or len(b) != 4 for b in boxes)
+            ):
+                self.reply(HTTPStatus.BAD_REQUEST, {"error": "boxes 需要 [[x1,y1,x2,y2], ...]"})
+                return
+            try:
+                image = decode_image(
+                    source, max_side=MAX_IMAGE_SIDE, max_pixels=MAX_IMAGE_PIXELS,
+                    allowed_formats=("PNG", "JPEG", "WEBP"),
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.reply(HTTPStatus.BAD_REQUEST, {"error": f"图片无法解码：{type(exc).__name__}"})
+                return
+            job = Job(image, task, str(payload.get("query") or "nails"), boxes, slots.release)
+            try:
+                STATE["jobs"].put_nowait(job)
+            except queue.Full:
+                self.reply(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "服务繁忙，请稍后重试", "busy": True, "retryAfterSeconds": 3})
+                return
+            transferred = True
+            image = None
+            # HTTP 超时只结束等待，真实任务结束后由 worker 释放容量。
+            if not job.done.wait(timeout=JOB_TIMEOUT_S):
+                self.reply(HTTPStatus.GATEWAY_TIMEOUT, {"error": "推理超时", "busy": True})
+                return
+            if job.error is not None:
+                self.reply(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"推理失败：{type(job.error).__name__}"})
+                return
+            engine: MatteEngine = STATE["engine"]
+            result = job.result or {}
+            result["model"] = engine.model_dir.name
+            result["quant"] = engine.quant
+            self.reply(HTTPStatus.OK, result)
+        finally:
+            if not transferred:
+                try:
+                    if image is not None:
+                        image.close()
+                finally:
+                    slots.release()
 
 
 def main() -> int:
@@ -249,6 +301,7 @@ def main() -> int:
         {
             "engine": engine,
             "jobs": jobs,
+            "ingress": threading.BoundedSemaphore(2),
             "token": args.token,
             "started_at": time.time(),
         }

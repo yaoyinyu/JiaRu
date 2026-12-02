@@ -36,7 +36,20 @@ function captchaOk() {
 
 // ── 手机号登录 ──
 
-test("phone code request requires captcha and throttles at 60s", async () => {
+test("phone code request requires captcha and throttles at 60s", async (t) => {
+  const keys = ["NODE_ENV", "JIARU_DEV_SMS", "JIARU_TRUST_PROXY", "SMS_PROVIDER"] as const;
+  const env: Record<string, string | undefined> = process.env;
+  const previous = Object.fromEntries(keys.map((key) => [key, env[key]]));
+  t.after(() => {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete env[key];
+      else env[key] = previous[key];
+    }
+  });
+  env.NODE_ENV = "development";
+  env.JIARU_DEV_SMS = "1";
+  env.JIARU_TRUST_PROXY = "1";
+  delete env.SMS_PROVIDER;
   const { auth } = makeAuth();
   // 无人机验证：直接拒绝，不发送
   await assert.rejects(
@@ -49,7 +62,7 @@ test("phone code request requires captcha and throttles at 60s", async () => {
     (err: unknown) => err instanceof AuthError && err.code === "captcha_failed"
   );
   // 验证码正确：发送成功并返回 devCode
-  const first = await auth.requestSmsCode("13800138000", captchaOk());
+  const first = await auth.requestSmsCode("13800138000", captchaOk(), "127.0.0.1");
   assert.ok(first.devCode, "dev 模式应返回 devCode");
   assert.match(first.devCode!, /^\d{6}$/);
 

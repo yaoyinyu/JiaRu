@@ -266,8 +266,8 @@ test("路由接线：白名单、体积预检、限流与状态码映射均在�
     "路由必须复用 nail-matte-api 的转发与探测"
   );
   assert.ok(
-    source.indexOf("content-length") < source.indexOf("req.json()"),
-    "content-length 预检必须在解析请求体之前"
+    source.includes("readJsonObject(req, { maxBytes: MAX_BODY_BYTES") && !source.includes("req.json()"),
+    "必须经实际流字节限额读取，不能直接完整解析请求体"
   );
   assert.ok(source.includes('getRateLimiter().consume("nailMatte"'), "必须复用既有限流体系");
   assert.ok(source.includes("IMAGE_DATA_URI_PATTERN"), "必须校验图片 Data URI 前缀");

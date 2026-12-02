@@ -1,10 +1,12 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 
 import { FlowingShell, GlassPanel, PageHero } from "@/components/FlowingShell";
 
 const demoUrl = "http://localhost:8080/?embedded=jiaru-main";
 
 export default function ArDemoPage() {
+  if (process.env.NODE_ENV === "production") notFound();
   return (
     <FlowingShell maxWidth="max-w-7xl" className="gap-6">
       <PageHero
@@ -22,6 +24,7 @@ export default function ArDemoPage() {
           <Link
             href={demoUrl}
             target="_blank"
+            rel="noopener noreferrer"
             className="inline-flex shrink-0 items-center justify-center rounded-full bg-[#ac5145] px-5 py-2.5 text-sm font-semibold text-white shadow-[var(--neu-out-sm)] transition hover:-translate-y-0.5"
           >
             新窗口打开
@@ -32,7 +35,7 @@ export default function ArDemoPage() {
           <iframe
             title="JiaRu Nail AR 模型 Demo"
             src={demoUrl}
-            allow="camera; microphone; autoplay; fullscreen"
+            allow="camera; autoplay; fullscreen"
             // 2026-09-24 安全审计修复 L2：此前 iframe 完全无 sandbox，被嵌入的
             // 本地 demo 服务可自由顶层导航（把整页带到任意地址）。这里放开脚本与
             // 同源（摄像头 demo 需要执行脚本并保持自身源），但禁止顶层导航与插件。

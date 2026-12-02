@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { normalizeClientIp } from "./client-ip.ts";
 
 /**
  * 简易进程内 IP 限流（2026-09-24 安全审计修复）。
@@ -91,13 +92,13 @@ export function resolveClientIp(
 ): string {
   if (env.JIARU_TRUST_PROXY !== "1") return "unknown";
   const real = headers.get("x-real-ip");
-  if (real && real.trim()) return real.trim();
+  if (real !== null) return normalizeClientIp(real) ?? "unknown";
   const forwarded = headers.get("x-forwarded-for") ?? "";
   const parts = forwarded
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-  if (parts.length > 0) return parts[parts.length - 1];
+  if (parts.length > 0) return normalizeClientIp(parts[parts.length - 1]) ?? "unknown";
   return "unknown";
 }
 

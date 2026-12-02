@@ -3,6 +3,7 @@ import { getAuthService } from "@/lib/auth/server";
 import { getClientIp, setAuthCookies } from "@/lib/auth/cookies";
 import { getRateLimiter, resolveClientIp } from "@/lib/rate-limit";
 import { handleAuthError, ok } from "@/lib/auth/http";
+import { readJsonObject, requestBodyErrorDetails, SMALL_JSON_BODY_MAX_BYTES } from "@/lib/request-body";
 
 /**
  * POST /api/auth/verify-code
@@ -13,9 +14,10 @@ export async function POST(req: NextRequest) {
   try {
     let body: { phone?: unknown; code?: unknown };
     try {
-      body = await req.json();
-    } catch {
-      return NextResponse.json({ error: "请求体不是合法 JSON" }, { status: 400 });
+      body = await readJsonObject(req, { maxBytes: SMALL_JSON_BODY_MAX_BYTES, scope: "verifyCode" });
+    } catch (error) {
+      const failure = requestBodyErrorDetails(error);
+      return NextResponse.json(failure.body, failure.init);
     }
     if (typeof body.phone !== "string" || typeof body.code !== "string") {
       return NextResponse.json({ error: "缺少手机号或验证码" }, { status: 400 });

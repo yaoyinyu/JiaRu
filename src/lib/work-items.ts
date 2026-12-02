@@ -11,6 +11,8 @@
  * 读取路径降级为空列表。
  */
 
+import { collectDeletionIntentId, deletedWork, getCollectDeletionJournal, notifyGalleryChange, readCollectDeletions, type CollectDeletionJournal } from "./gallery-deletion-state.ts";
+
 export type WorkItemType = "ai-result" | "editor-result" | "ar-config";
 
 export type WorkItemSource = {
@@ -153,6 +155,11 @@ function resolveWriteStore(store?: WorkItemStore): WorkItemStore {
   return created;
 }
 
+/** 跨库清理使用原始存储；公开读取仍须经过删除凭据过滤。 */
+export function getWritableWorkItemStore(): WorkItemStore {
+  return resolveWriteStore();
+}
+
 /** 生成作品 id；crypto.randomUUID 不可用时退化为时间戳 + 随机数。 */
 function createWorkItemId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -188,10 +195,39 @@ export function createWorkItem(input: {
 /** 保存作品：写入后回读验证，回读不到视为失败。 */
 export async function saveWorkItem(
   item: WorkItem,
-  store?: WorkItemStore
+  store?: WorkItemStore,
+  journal?: CollectDeletionJournal | null
 ): Promise<WorkItem> {
   const target = resolveWriteStore(store);
+  // 独立编辑成品与 AR 配置不依赖收录删除账本。
+  const deletionJournal = item.type === "ai-result"
+    ? journal === undefined ? getCollectDeletionJournal() : journal
+    : null;
+  if (deletionJournal && deletedWork(item, await readCollectDeletions(deletionJournal))) {
+    throw new WorkItemUnavailableError("这条收录已删除，请重新选择图片");
+  }
   await target.put(item);
+  // 删除可在前置检查和 put 之间开始；写后复查闭合迁移竞争。
+  const receipts = deletionJournal ? await readCollectDeletions(deletionJournal) : [];
+  const deletedBy = receipts.filter((receipt) => deletedWork(item, [receipt]));
+  if (deletedBy.length && deletionJournal) {
+    // 撤销期内仅隐藏；到期后原子认领，避免陈旧快照越过成功撤销。
+    let cleaning = false;
+    for (const receipt of deletedBy) {
+      const intentId = collectDeletionIntentId(receipt);
+      if (!await deletionJournal.claim(receipt.id, intentId, Date.now())) continue;
+      if (await deletionJournal.addWorkIds(receipt.id, intentId, [item.id])) cleaning = true;
+    }
+    if (cleaning) {
+      notifyGalleryChange();
+      await target.delete(item.id);
+      if (await target.get(item.id)) throw new WorkItemUnavailableError("已删除作品清理待完成，请重试");
+      throw new WorkItemUnavailableError("这条收录已删除，请重新选择图片");
+    }
+    if (deletedWork(item, await readCollectDeletions(deletionJournal))) {
+      throw new WorkItemUnavailableError("这条收录正在等待删除，可在撤销期内恢复");
+    }
+  }
   const verified = await target.get(item.id);
   if (!verified) {
     throw new WorkItemUnavailableError("作品保存验证失败，请重试");
@@ -202,17 +238,22 @@ export async function saveWorkItem(
 /** 按 id 读取作品；读取路径无存储时返回 null。 */
 export async function getWorkItem(
   id: string,
-  store: WorkItemStore = storeOverride ?? createIndexedDbWorkItemStore() ?? createNoopWorkItemStore()
+  store: WorkItemStore = storeOverride ?? createIndexedDbWorkItemStore() ?? createNoopWorkItemStore(),
+  journal?: CollectDeletionJournal | null
 ): Promise<WorkItem | null> {
-  return store.get(id);
+  const item = await store.get(id);
+  if (!item || item.type !== "ai-result") return item;
+  return !deletedWork(item, await readCollectDeletions(journal)) ? item : null;
 }
 
 /** 列出全部作品，按更新时间降序（最新在前）。 */
 export async function listWorkItems(
-  store: WorkItemStore = storeOverride ?? createIndexedDbWorkItemStore() ?? createNoopWorkItemStore()
+  store: WorkItemStore = storeOverride ?? createIndexedDbWorkItemStore() ?? createNoopWorkItemStore(),
+  journal?: CollectDeletionJournal | null
 ): Promise<WorkItem[]> {
   const items = await store.getAll();
-  return [...items].sort((a, b) => b.updatedAt - a.updatedAt);
+  const receipts = items.some((item) => item.type === "ai-result") ? await readCollectDeletions(journal) : [];
+  return items.filter((item) => !deletedWork(item, receipts)).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 /** 删除单条作品。存储不可用时抛错。 */
@@ -240,11 +281,13 @@ export type GalleryCollectRecordLike = {
  */
 export async function migrateCollectsToWorkItems(
   collects: readonly GalleryCollectRecordLike[],
-  store?: WorkItemStore
+  store?: WorkItemStore,
+  journal?: CollectDeletionJournal | null
 ): Promise<number> {
   const target = resolveWriteStore(store);
   let migrated = 0;
   for (const record of collects) {
+    if ((await readCollectDeletions(journal)).some((receipt) => receipt.id === record.id)) continue;
     const existing = await target.get(record.id);
     if (existing) continue;
     const item = createWorkItem({
@@ -262,7 +305,12 @@ export async function migrateCollectsToWorkItems(
       metadata: { migratedFrom: "jiaru-gallery/collects", collectedAt: record.createdAt },
       createdAt: record.createdAt,
     });
-    await target.put(item);
+    try {
+      await saveWorkItem(item, target, journal);
+    } catch (error) {
+      if ((await readCollectDeletions(journal)).some((receipt) => receipt.id === record.id)) continue;
+      throw error;
+    }
     migrated += 1;
   }
   return migrated;

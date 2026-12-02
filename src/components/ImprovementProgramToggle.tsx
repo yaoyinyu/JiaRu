@@ -33,7 +33,7 @@ function subscribe(callback: () => void): () => void {
 /**
  * 用户改进计划开关（客户端组件）。
  * 默认开启：参与改进计划，允许将手部照片等数据用于产品改进。
- * 用户可随时关闭：关闭后不再上传任何数据。
+ * 用户可随时关闭：关闭后停止为产品改进收集数据，主动网络功能另行说明。
  * 状态持久化到 localStorage（key: jiaru-improvement-program，值 on/off）。
  */
 export function ImprovementProgramToggle() {
@@ -105,7 +105,7 @@ export function ImprovementProgramToggle() {
               >
                 <div className="overflow-hidden">
                   <p className="text-xs leading-5 text-[#67685f]">
-                    已关闭：所有处理均在浏览器本地完成，不会上传任何数据。可随时重新开启。
+                    已关闭：停止为产品改进收集数据。你主动使用 AI 生图或云端识别时，仍会按功能提示发送必要内容。
                   </p>
                 </div>
               </div>
