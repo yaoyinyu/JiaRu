@@ -331,13 +331,13 @@ export default function NailAnalysisPage() {
           {error ? (
             <p role="alert" className="px-3 pb-2 pt-3 text-center text-sm text-red-600">{error}</p>
           ) : null}
-          <p className="px-3 pb-2 pt-3 text-center text-xs text-[#67685f]">{status}</p>
+          <p className="px-3 pb-2 pt-3 text-center text-xs text-[var(--muted)]">{status}</p>
           {previewUrl ? (
             <div className="flex justify-center pb-1">
               <button
                 type="button"
                 onClick={reset}
-                className="inline-flex min-h-11 items-center justify-center rounded-full border border-pink-100 bg-[var(--surface)] px-4 py-2 text-xs font-medium text-[#ac5145] shadow-sm"
+                className="inline-flex min-h-11 items-center justify-center rounded-full border border-pink-100 bg-[var(--surface)] px-4 py-2 text-xs font-medium text-[var(--coral-text)] shadow-sm"
               >
                 重新上传
               </button>
@@ -347,8 +347,8 @@ export default function NailAnalysisPage() {
 
         <section className="space-y-4 rounded-[28px] bg-[var(--surface)] p-4 shadow-[var(--neu-out-md)] sm:p-5">
           <div>
-            <h2 className="text-base font-semibold text-[#292a27]">场景问卷</h2>
-            <p className="mt-1.5 text-xs text-[#67685f]">未填写的项按「未知」处理，不会被当作否定值。</p>
+            <h2 className="text-base font-semibold text-[var(--ink)]">场景问卷</h2>
+            <p className="mt-1.5 text-xs text-[var(--muted)]">未填写的项按「未知」处理，不会被当作否定值。</p>
           </div>
           <NailAnalysisForm value={scenario} onChange={setScenario} disabled={stage === "analyzing"} />
         </section>
@@ -359,7 +359,7 @@ export default function NailAnalysisPage() {
           <NailAnalysisResult result={analysis} />
         </section>
       ) : stage === "analyzing" ? (
-        <p className="mt-5 text-center text-sm text-[#67685f]">正在分析中…</p>
+        <p className="mt-5 text-center text-sm text-[var(--muted)]">正在分析中…</p>
       ) : null}
     </AppShell>
   );

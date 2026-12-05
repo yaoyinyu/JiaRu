@@ -15,6 +15,17 @@ import { resolveMediaPipeHandsAsset } from "@/lib/mediapipe-hands-assets";
 import { createArCameraSession } from "@/lib/ar-camera-session";
 import { createBackgroundWatchdog, AR_BACKGROUND_STALL_MS } from "@/lib/ar-background-watchdog";
 import { createArWorkerTracker, type ArHandLandmark as Landmark } from "@/lib/ar-hand-tracker";
+import { createArHandIdentityTracker } from "@/lib/ar-hand-identity";
+import { createArHandRecoverySelector, mergeArHandRecovery } from "@/lib/ar-hand-recovery";
+import {
+  arHandFingerKey,
+  createArHandRenderState,
+  getArHandFingerCalibrationVersion,
+  resetArHandRenderGeometry,
+  retireArHandRenderState,
+  updateArHandCalibration,
+  type ArHandRenderState,
+} from "@/lib/ar-hand-render-state";
 import { getCoherentPalmTranslation } from "@/lib/ar-palm-translation";
 import { createArLightSampler, getArLightCrop, LIGHT_FRAME_HEIGHT, LIGHT_FRAME_TTL_MS, LIGHT_FRAME_WIDTH } from "@/lib/ar-light-sampler";
 import {
@@ -24,8 +35,14 @@ import {
   type ArCapturedFrame,
   type ArVideoFrame,
 } from "@/lib/ar-video-frame-loop";
+import { createArPreviewActivity, type ArPreviewTicket } from "@/lib/ar-preview-activity";
 import { createArMaterialPainter, getTextureFrame, type ArMaterialParams, type Nail2DContext } from "@/lib/ar-material-painter";
 import { createArMaterialJobs } from "@/lib/ar-material-jobs";
+import {
+  composeArAnonymousNailTransform,
+  paintArAnonymousNailPaths,
+} from "@/lib/ar-anonymous-nail";
+import { advanceArAnonymousNails, getArAnonymousNailRenders, type ArAnonymousNailsState } from "@/lib/ar-anonymous-nails";
 import { textureDrawRect, textureLayerSize } from "@/lib/ar-texture-fit";
 import { Icon } from "@/components/Icon";
 import {
@@ -49,23 +66,36 @@ import {
 } from "@/lib/ar-nail-orientation";
 import {
   bboxFromLandmarks,
+  createRoiRequestSnapshot,
   expandRoi,
+  isRoiRequestCurrent,
   remapLandmarks,
   roiSanity,
   segBootstrapBox,
   type RoiBox,
-  type RoiCrop,
+  type RoiRequestSnapshot,
 } from "@/lib/ar-roi-tracking";
 import {
-  assignSegSlots,
+  assignArSegInstancesToFingers,
+  buildArSegFingerTargets,
+  getArSegEvidenceRejectionReason,
+  isArSegEvidenceCurrent,
   shouldScheduleKeyframe,
-  updateSegHits,
-  type SegFingerHit,
-  type TipPoint,
+  type ArSegFingerAssignment,
+  type ArSegFingerTarget,
+  type ArSegFrameIdentity,
 } from "@/lib/ar-seg-keyframe";
+import { getArSegMaskProjection, getArSegMaskRunRectangles } from "@/lib/ar-seg-projection";
+import { traceArSegContour } from "@/lib/ar-seg-contour";
+import { canRedrawArSegEvidence } from "@/lib/ar-seg-redraw";
+import { paintArSegColor, type ArSegRenderClip } from "@/lib/ar-seg-color";
+import { fitArNailSurface } from "@/lib/ar-nail-surface";
 import type {
   ArSegKeyframeRequest,
   ArSegKeyframeResponse,
+  ArSegWorkerReady,
+  ArSegWorkerBooted,
+  ArSegWorkerRaw,
 } from "@/lib/nail-texture-recognition/stage-a-coarse";
 import {
   computeTextureRenderPlan,
@@ -106,10 +136,9 @@ const ROI_TRACKING_ENABLED = process.env.NEXT_PUBLIC_AR_ROI_TRACKING === "1";
 // 双手按钮 rollout 开关（M2）：默认单手，用户按钮开启双手
 const TWO_HAND_ENABLED = process.env.NEXT_PUBLIC_AR_TWO_HAND === "1";
 const SEG_FUSION_ENABLED = process.env.NEXT_PUBLIC_AR_SEG_FUSION === "1";
-const SEG_KEYFRAME_INTERVAL_MS = 400;
-const SEG_KEYFRAME_MAX_EDGE = 512;
-const SEG_ASSOC_RADIUS = 0.06;
-const SEG_HOLD_FRAMES = 3;
+const SEG_CONTOUR_ENABLED = process.env.NEXT_PUBLIC_AR_SEG_CONTOUR === "1";
+// 单请求在途；回包后取下一实际新帧，避免固定等待耗尽遮罩剩余寿命。
+const SEG_KEYFRAME_INTERVAL_MS = 0;
 
 // 4 指投票索引（排除拇指，拇指结构特殊 z 不稳定）
 const VOTE_FINGERS = [1, 2, 3, 4];
@@ -127,7 +156,9 @@ type LightFrame = { data: Uint8ClampedArray; width: number; height: number };
 const NAIL_LAYER_QUANTUM = 2;
 const NAIL_LAYER_SIZE_TOLERANCE = 0.15;
 const NAIL_LAYER_MIN_REBUILD_MS = 100;
-const NAIL_LAYER_FALLBACK_REBUILD_MS = 5_000;
+// 主线程回退路径对尺寸和光照变化限频；纹理签名变化单独走最小间隔。
+// 回退响应和持续吞吐均须在同一真机窗口复核。
+const NAIL_LAYER_FALLBACK_REBUILD_MS = 2_000;
 // 环境光亮度差超过该阈值才重建（层内亮度是烘焙结果，读数抖动不触发重绘）
 const NAIL_LAYER_LIGHT_TOLERANCE = 0.12;
 // 单帧最多重建的合成层数量，避免五指同帧重建造成整帧卡顿
@@ -145,6 +176,7 @@ interface HandResults {
 }
 
 interface HandsInstance {
+  initialize: () => Promise<void>;
   setOptions: (opts: {
     maxNumHands: number;
     modelComplexity: number;
@@ -173,6 +205,8 @@ interface NailLayerSlot {
   canvas: OffscreenCanvas;
   ctx: OffscreenCanvasRenderingContext2D;
   bitmap?: ImageBitmap;
+  /** 扩容后暂存上一份已完成的画布，直到新材质提交。 */
+  sourceCanvas?: OffscreenCanvas;
   preferReadback: boolean;
   signature: string;
   /** 构建时使用的甲面渲染尺寸；上屏按当前尺寸等比缩放，甲面大小始终跟随几何。 */
@@ -182,7 +216,23 @@ interface NailLayerSlot {
   drawnBrightness: number;
   /** 上次构建时间（ms），用于限制重建频率。 */
   builtAt: number;
+  /** 当前正在材质 Worker 中构建的请求，避免同一签名重复提交。 */
+  pendingSignature?: string;
+  pendingToken?: number;
 }
+
+interface DeferredCpuMaterialPipeline {
+  epoch: number;
+  visible: Set<string>;
+  jobs: Map<string, {
+    isCurrent: () => boolean;
+    run: (executionSequence?: number) => void;
+  }>;
+}
+
+type HandRenderState = ArHandRenderState<NailLayerSlot, NailFitAdjustment>;
+type SegRenderClip = ArSegRenderClip;
+const EMPTY_SEG_CLIPS: ReadonlyMap<number, SegRenderClip> = new Map();
 
 interface Props {
   nailColors: string[];
@@ -203,6 +253,8 @@ interface Props {
   /** 校准时显示甲根标尺；常规试戴保持关闭。 */
   showFitGuides?: boolean;
   onFitChange?: (finger: number, fit: NailFitAdjustment) => void;
+  /** Synchronize controls when the editable hand binding changes. */
+  onCalibrationChange?: (calibration: { scale: number; offset: number; adjustments: NailFitAdjustment[] }) => void;
   /** 用户在连续失败覆盖层选择「改用上传照片试色」时回调（摄像头由组件自行停止）。 */
   onSuggestUpload?: () => void;
   /** 摄像头会话就绪/停止时回调（true=会话运行中，false=已停止），用于页面顶部步骤状态。 */
@@ -231,6 +283,7 @@ export function ArView({
   activeFinger = null,
   showFitGuides = false,
   onFitChange,
+  onCalibrationChange,
   onSuggestUpload,
   onCameraActiveChange,
   startSignal = 0,
@@ -264,34 +317,14 @@ export function ArView({
   const [diag, setDiag] = useState<string[]>([]);
   const [frameAspectRatio, setFrameAspectRatio] = useState(16 / 9);
 
-  // 时序平滑状态：每指存储 smoothedTip/smoothedDip/smoothedPip
-  // 用 NaN 标记"未初始化"，首次检测到手指时直接采用原始值
-  const smoothRef = useRef<{
-    tip: { x: number; y: number; z: number };
-    dip: { x: number; y: number; z: number };
-    pip: { x: number; y: number; z: number };
-  }[]>(
-    Array.from({ length: 5 }, () => ({
-      tip: { x: NaN, y: NaN, z: NaN },
-      dip: { x: NaN, y: NaN, z: NaN },
-      pip: { x: NaN, y: NaN, z: NaN },
-    }))
-  );
-
-  // 朝向检测：平滑后的深度差（palmZ - knuckleZ）
-  const palmDepthSmoothRef = useRef<number>(NaN);
-  // 逐指可见性平滑状态（5 指，0=不可见, 1=可见）
-  const visibleSmoothRef = useRef<number[]>([1, 1, 1, 1, 1]);
-  const geometrySmoothRef = useRef<(NailGeometry | null)[]>(
-    Array.from({ length: 5 }, () => null)
-  );
+  const handStatesRef = useRef(new Map<string, HandRenderState>());
+  const calibrationBindingRef = useRef<string | null>(null);
+  const initialCalibrationBoundRef = useRef(false);
+  const calibrationChangeRef = useRef(onCalibrationChange);
+  const configureHandCountRef = useRef<((maxHands: 1 | 2) => Promise<void>) | null>(null);
   // 朝向状态（用于 UI 显示）
   const [orientation, setOrientation] = useState<HandOrientation>("none");
   const orientationRef = useRef<HandOrientation>("none");
-  const orientationCandidateRef = useRef<{
-    orientation: Exclude<HandOrientation, "none">;
-    frames: number;
-  }>({ orientation: "ambiguous", frames: 0 });
   // 左右标识（用于 UI 显示）
   const [handLabel, setHandLabel] = useState<"左手" | "右手" | null>(null);
   // UI 状态去抖：逐帧推理结果只在真正变化时写入 React 状态。
@@ -309,16 +342,10 @@ export function ArView({
   const lastHandBboxRef = useRef<RoiBox | null>(null);
   const emptyStreakRef = useRef(0);
   const roiTrackerRef = useRef<HandsInstance | null>(null);
-  const roiCropRef = useRef<RoiCrop | null>(null);
   const roiCanvasRef = useRef<HTMLCanvasElement | null>(null);
   // M3 关键帧 Stage-A 分割融合
   const segWorkerRef = useRef<Worker | null>(null);
-  const segHitsRef = useRef<Record<number, SegFingerHit>>({});
   const segInstancesRef = useRef<readonly { cx: number; cy: number; w: number; h: number; angle: number; score: number }[]>([]);
-  const segTipsRef = useRef<Record<number, TipPoint>>({});
-  const segLastKeyframeRef = useRef(0);
-  const segBusyRef = useRef(false);
-  const segCanvasRef = useRef<HTMLCanvasElement | null>(null);
   // 逐指可见性 UI 状态（true=可见，false=隐藏）
   const [fingerVisible, setFingerVisible] = useState<boolean[]>([true, true, true, true, true]);
   const fingerVisibleUiRef = useRef<boolean[]>([true, true, true, true, true]);
@@ -335,17 +362,19 @@ export function ArView({
   // 纹理合成层（纹理 + 材质先在离屏合成，source-atop 限制在纹理 alpha 内，再整体上屏）
   // 按指独立缓存：层内容只取决于纹理、甲面尺寸、光照与光泽，几何位移由画布变换承担，
   // 因此签名不变时可直接复用上一帧的合成结果，省去重绘与逐指像素回读。
-  const nailLayerSlotsRef = useRef<Array<NailLayerSlot | null>>([null, null, null, null, null]);
   const materialPipelineRef = useRef<{
     jobs: ReturnType<typeof createArMaterialJobs>;
     epoch: number;
-    visible: boolean[];
+    visible: Set<string>;
   } | null>(null);
+  const deferredCpuMaterialRef = useRef<DeferredCpuMaterialPipeline | null>(null);
   const materialFallbackRef = useRef(false);
+  const materialRequestSeqRef = useRef(0);
   const nailLayerTextureIdRef = useRef(new WeakMap<ImageBitmap, number>());
   const nailLayerTextureSeqRef = useRef(0);
   // 单帧合成层重建预算（每次 paintNails 重置）
   const layerRebuildBudgetRef = useRef(0);
+  const cpuMaterialBuiltFramesRef = useRef(new WeakSet<ArVideoFrame>());
   // V7 甲根颜色保护的工作层：绘制 1px/2px 内缩源并读取其 alpha。
   // V7 运行时回退只提示一次，避免逐帧告警刷屏。
 
@@ -354,8 +383,8 @@ export function ArView({
     setDiag((p) => [...p.slice(-8), m]);
   };
 
-  function updateStableOrientation(next: Exclude<HandOrientation, "none">): HandOrientation {
-    const candidate = orientationCandidateRef.current;
+  function updateStableOrientation(state: HandRenderState, next: Exclude<HandOrientation, "none">): HandOrientation {
+    const candidate = state.orientationCandidate;
     if (candidate.orientation === next) {
       candidate.frames += 1;
     } else {
@@ -364,11 +393,14 @@ export function ArView({
     }
 
     const requiredFrames = next === "ambiguous" ? ORIENTATION_STABLE_FRAMES + 2 : ORIENTATION_STABLE_FRAMES;
-    if (candidate.frames >= requiredFrames && orientationRef.current !== next) {
-      orientationRef.current = next;
-      setOrientation(next);
+    if (candidate.frames >= requiredFrames && state.orientation !== next) {
+      state.orientation = next;
     }
-    return orientationRef.current;
+    if (state.bindingId === calibrationBindingRef.current && orientationRef.current !== state.orientation) {
+      orientationRef.current = state.orientation;
+      setOrientation(state.orientation);
+    }
+    return state.orientation;
   }
 
   /** 指数移动平均平滑（NaN 安全：首次值直接采用） */
@@ -389,6 +421,7 @@ export function ArView({
 
   /** 取逐指合成层（尺寸按 2px 量化复用；返回 null 表示上下文不可用）。 */
   function acquireNailLayerCanvas(
+    state: HandRenderState,
     finger: number,
     width: number,
     height: number,
@@ -396,14 +429,29 @@ export function ArView({
   ): NailLayerSlot | null {
     const qw = Math.max(1, Math.ceil(width / NAIL_LAYER_QUANTUM) * NAIL_LAYER_QUANTUM);
     const qh = Math.max(1, Math.ceil(height / NAIL_LAYER_QUANTUM) * NAIL_LAYER_QUANTUM);
-    const slots = nailLayerSlotsRef.current;
+    const slots = state.layers;
     let slot = slots[finger] ?? null;
     if (!slot || slot.preferReadback !== preferReadback || slot.canvas.width < qw || slot.canvas.height < qh) {
       const canvas = new OffscreenCanvas(qw, qh);
       const ctx = canvas.getContext("2d", preferReadback ? { willReadFrequently: true } : undefined);
       if (!ctx) return null;
-      slot?.bitmap?.close();
+      const previous = slot;
       slot = { canvas, ctx, preferReadback, signature: "", drawnWidth: 0, drawnLength: 0, drawnBrightness: 0, builtAt: 0 };
+      if (previous?.preferReadback === preferReadback && previous.drawnWidth > 0 && previous.drawnLength > 0) {
+        // 容量变化不使已提交材质失效。旧图源随当前几何缩放，新槽独立构建；
+        // 槽身份变化会拒绝旧在途回包，位图所有权只保留在当前槽。
+        slot.bitmap = previous.bitmap;
+        slot.sourceCanvas = previous.bitmap ? undefined : previous.sourceCanvas ?? previous.canvas;
+        slot.signature = previous.signature;
+        slot.drawnWidth = previous.drawnWidth;
+        slot.drawnLength = previous.drawnLength;
+        slot.drawnBrightness = previous.drawnBrightness;
+        slot.builtAt = previous.builtAt;
+        previous.bitmap = undefined;
+        previous.sourceCanvas = undefined;
+      } else {
+        previous?.bitmap?.close();
+      }
       slots[finger] = slot;
     }
     return slot;
@@ -607,7 +655,14 @@ export function ArView({
       pip: { x: number; y: number; z: number };
     },
     fo: FingerNailOrientation | null,
+    pixelEvidence: boolean,
+    requirePixelEvidence: boolean,
   ): boolean {
+    // 分割命中仍需遵守单甲明确背向证据，避免掌面/指腹假阳性直接放行。
+    // 侧缘或法向不确定时保留像素证据，掌面回蜷且甲板朝前仍可逐指显示。
+    if ((GESTURE_PRIOR_ENABLED || SEG_FUSION_ENABLED) && fo && !fo.facingCamera && !fo.edgeOn) return false;
+    if (pixelEvidence) return true;
+    if (requirePixelEvidence) return false;
     // ── 信号 A：TIP.z - DIP.z（使用平滑后的 z 值） ──
     // 手心侧：TIP 比 DIP 更远离镜头 → TIP.z - DIP.z > 0
     // 手背侧：TIP 比 DIP 更接近镜头 → TIP.z - DIP.z < 0 或接近 0
@@ -642,11 +697,10 @@ export function ArView({
     // ── 手势先验（M1）：甲板朝镜头即渲染，取代伸展角一票否决 ──
     // 蜷曲但甲面朝镜头（握拳/钩指/掌面回蜷）→ 渲染；
     // 侧缘（edge-on）用旧四信号佐证；甲板背向镜头 → 隐藏。
-    if (GESTURE_PRIOR_ENABLED && fo) {
+    if ((GESTURE_PRIOR_ENABLED || SEG_FUSION_ENABLED) && fo) {
       if (fo.facingCamera) return true;
       if (fo.edgeOn) {
         // M3 分割融合：侧缘且粗分割命中 → 补召回几何先验漏判的甲面。
-        if (SEG_FUSION_ENABLED && segHitsRef.current[fingerIdx]?.hit) return true;
         return votes >= 2;
       }
       return false;
@@ -657,46 +711,10 @@ export function ArView({
     return votes >= 2;
   }
 
-  // 分割驱动兜底贴合：掌检测冷启动丢手（握拳等）时，用粗分割甲实例直接放置贴图/纯色。
-  function paintSegFallback(
-    ctx: CanvasRenderingContext2D,
-    instances: readonly { cx: number; cy: number; w: number; h: number; angle: number; score: number }[],
-    colors: string[],
-    textures: (ImageBitmap | null)[] | undefined,
-    currentMode: string,
-    vw: number,
-    vh: number,
-    scale: number,
-    tx2px: (n: number) => number,
-    ty2py: (n: number) => number,
-  ): boolean[] {
-    const vis = [false, false, false, false, false];
-    for (const { slot, instance } of assignSegSlots(instances)) {
-      const pw = instance.w * vw * scale;
-      const ph = instance.h * vh * scale;
-      if (pw < 4 || ph < 4) continue;
-      ctx.save();
-      ctx.translate(tx2px(instance.cx), ty2py(instance.cy));
-      ctx.rotate(instance.angle);
-      ctx.globalAlpha = 0.92;
-      const tex = currentMode === "texture" ? textures?.[slot] : null;
-      if (tex) {
-        ctx.drawImage(tex, -pw / 2, -ph / 2, pw, ph);
-      } else {
-        ctx.fillStyle = colors[slot] ?? "#f472b6";
-        ctx.beginPath();
-        ctx.roundRect(-pw / 2, -ph / 2, pw, ph, Math.min(pw, ph) * 0.3);
-        ctx.fill();
-      }
-      ctx.restore();
-      vis[slot] = true;
-    }
-    return vis;
-  }
-
   // 指甲绘制函数
   function paintNails(
     ctx: CanvasRenderingContext2D,
+    state: HandRenderState,
     lm: Landmark[],
     colors: string[],
     textures: (ImageBitmap | null)[] | undefined,
@@ -711,13 +729,18 @@ export function ArView({
     translation?: { x: number; y: number },
     frameSequence?: number,
     traceMaterialBuilds = false,
+    segClips: ReadonlyMap<number, SegRenderClip> = EMPTY_SEG_CLIPS,
+    requirePixelEvidence = false,
+    materialFrame?: ArVideoFrame,
   ) {
-    // 合成层重建预算：单帧最多重建一指，把像素回读尖峰摊到后续帧，
-    // 未重建的指继续用旧层按时序缩放上屏（甲面大小保持正确）。
-    layerRebuildBudgetRef.current = NAIL_LAYER_REBUILDS_PER_FRAME;
+    const painted = Array<boolean>(5).fill(false);
     const materialPipeline = preferLayerReadback ? materialPipelineRef.current : null;
-    materialPipeline?.visible.fill(false);
+    const deferredCpuMaterial = preferLayerReadback ? deferredCpuMaterialRef.current : null;
+    if (currentMode !== "texture") deferredCpuMaterial?.jobs.clear();
+    // 可见手指共享一份当前帧副本；无可见手指时省去数组分配。
+    let geometryLandmarks: Landmark[] | undefined;
     for (let f = 0; f < 5; f++) {
+      const fingerKey = arHandFingerKey(state.bindingId, f);
       const rawTip = lm[TIPS[f]];
       const rawDip = lm[DIPS[f]];
       const rawPip = lm[PIPS[f]];
@@ -725,40 +748,66 @@ export function ArView({
       if (!rawTip || !rawDip) continue;
 
       // ── 时序平滑（先平滑关键点，再用平滑值做可见性判定）──
-      const s = smoothRef.current[f];
-      if (translation) {
-        for (const point of [s.tip, s.dip, s.pip]) {
-          point.x += translation.x / w;
-          point.y += translation.y / h;
+      const s = state.smooth[f];
+      const advanceSmoothing = frameSequence === undefined || state.smoothingSequence[f] !== frameSequence;
+      if (advanceSmoothing) {
+        if (translation) {
+          for (const point of [s.tip, s.dip, s.pip]) {
+            point.x += translation.x / w;
+            point.y += translation.y / h;
+          }
         }
-      }
-      s.tip.x = ema(s.tip.x, rawTip.x);
-      s.tip.y = ema(s.tip.y, rawTip.y);
-      s.tip.z = ema(s.tip.z, rawTip.z);
-      s.dip.x = ema(s.dip.x, rawDip.x);
-      s.dip.y = ema(s.dip.y, rawDip.y);
-      s.dip.z = ema(s.dip.z, rawDip.z);
-      if (rawPip) {
-        s.pip.x = ema(s.pip.x, rawPip.x);
-        s.pip.y = ema(s.pip.y, rawPip.y);
-        s.pip.z = ema(s.pip.z, rawPip.z);
+        s.tip.x = ema(s.tip.x, rawTip.x);
+        s.tip.y = ema(s.tip.y, rawTip.y);
+        s.tip.z = ema(s.tip.z, rawTip.z);
+        s.dip.x = ema(s.dip.x, rawDip.x);
+        s.dip.y = ema(s.dip.y, rawDip.y);
+        s.dip.z = ema(s.dip.z, rawDip.z);
+        if (rawPip) {
+          s.pip.x = ema(s.pip.x, rawPip.x);
+          s.pip.y = ema(s.pip.y, rawPip.y);
+          s.pip.z = ema(s.pip.z, rawPip.z);
+        }
+        state.smoothingSequence[f] = frameSequence;
       }
 
       // ── 四信号融合可见性判定（使用平滑后的值）──
       // 手心侧的手指不贴图；逐指独立判定支持混合态
-      const fo = GESTURE_PRIOR_ENABLED && dorsumNormal
-        ? computeFingerNailOrientation(fingerJointPoints(lm, f, s), dorsumNormal, zScale)
+      const fo = (GESTURE_PRIOR_ENABLED || SEG_FUSION_ENABLED) && dorsumNormal
+        ? computeFingerNailOrientation(fingerJointPoints(lm, f, s), dorsumNormal, { x: w, y: h, z: zScale })
         : null;
-      const rawVis = computeFingerVisibility(lm, f, s, fo);
-      visibilityScores[f] = ema(
-        visibilityScores[f],
-        rawVis ? 1 : 0,
-        VISIBILITY_EMA_ALPHA
-      );
-      if (visibilityScores[f] < VISIBILITY_SMOOTH_THRESHOLD) continue;
+      const segClip = segClips.get(f);
+      const rawVis = computeFingerVisibility(lm, f, s, fo, !!segClip, requirePixelEvidence);
+      const traceFinger = traceMaterialBuilds ? (reason: string, geometry?: NailGeometry) => {
+        window.dispatchEvent(new CustomEvent("jiaru:ar-finger-decision", { detail: {
+          frameSequence, bindingId: state.bindingId, fingerId: f, reason,
+          pixelEvidence: !!segClip, requirePixelEvidence, rawVisible: rawVis,
+          visibilityScore: visibilityScores[f], orientation: fo, geometry, surface: state.surfaces[f],
+        } }));
+      } : undefined;
+      // 明确背向立即隐藏；历史平滑分数只用于不确定的朝向变化。
+      if ((GESTURE_PRIOR_ENABLED || SEG_FUSION_ENABLED) && fo && !fo.facingCamera && !fo.edgeOn) {
+        visibilityScores[f] = 0;
+        traceFinger?.("back_facing");
+        continue;
+      }
+      // 分割尚未回包属于证据缺失；暂停绘制，保留同一手指已确认的显隐状态。
+      if (requirePixelEvidence && !segClip) { traceFinger?.("missing_pixel_evidence"); continue; }
+      if (frameSequence === undefined || state.visibilitySequence[f] !== frameSequence) {
+        visibilityScores[f] = ema(
+          visibilityScores[f],
+          rawVis ? 1 : 0,
+          VISIBILITY_EMA_ALPHA
+        );
+        state.visibilitySequence[f] = frameSequence;
+      }
+      if (visibilityScores[f] < VISIBILITY_SMOOTH_THRESHOLD) {
+        traceFinger?.(rawVis ? "visibility_warming" : "orientation_hidden");
+        continue;
+      }
 
       // ── 共享几何模型 + 几何级时序平滑 ──
-      const geometryLandmarks = [...lm];
+      geometryLandmarks ??= [...lm];
       geometryLandmarks[TIPS[f]] = s.tip;
       geometryLandmarks[DIPS[f]] = s.dip;
       if (rawPip) geometryLandmarks[PIPS[f]] = s.pip;
@@ -774,18 +823,26 @@ export function ArView({
             : {}),
         },
       );
-      if (!rawGeometry) continue;
-      const fingerAdjustment = nailAdjustmentsRef.current?.[f];
+      if (!rawGeometry) { traceFinger?.("degenerate_geometry"); continue; }
+      // Mask evidence corrects the complete texture surface before user calibration.
+      // A smaller later visible mask only clips display; it cannot squeeze the UVs.
+      const surfaceFit = currentMode === "texture" && segClip?.sourceRuns && segClip.sourceSequence !== undefined
+        ? fitArNailSurface(rawGeometry, state.surfaces[f], {
+          runs: segClip.sourceRuns, transform: segClip.transform, sequence: segClip.sourceSequence,
+        }) : undefined;
+      if (surfaceFit?.surface) state.surfaces[f] = surfaceFit.surface;
+      const fitGeometry = surfaceFit?.geometry ?? rawGeometry;
+      const fingerAdjustment = state.calibration.adjustments?.[f];
       const measured = adjustNailGeometry(
-        rawGeometry,
-        fingerAdjustment?.lengthScale ?? nailScaleRef.current,
-        fingerAdjustment?.rootOffset ?? nailOffsetRef.current,
-        fingerAdjustment?.widthScale ?? nailScaleRef.current,
+        fitGeometry,
+        fingerAdjustment?.lengthScale ?? state.calibration.scale,
+        fingerAdjustment?.rootOffset ?? state.calibration.offset,
+        fingerAdjustment?.widthScale ?? state.calibration.scale,
         fingerAdjustment?.sideOffset ?? 0,
         fingerAdjustment?.rotationOffset ?? 0,
       );
 
-      const previousGeometry = geometrySmoothRef.current[f];
+      const previousGeometry = state.geometry[f];
       const previous = translation && previousGeometry ? {
         ...previousGeometry,
         cx: previousGeometry.cx + translation.x,
@@ -795,10 +852,12 @@ export function ArView({
         ? Math.hypot(measured.cx - previous.cx, measured.cy - previous.cy)
         : Number.POSITIVE_INFINITY;
       const alpha = movement > measured.width * 0.22 ? 0.82 : 0.55;
-      const geometry = previous
+      const geometry = frameSequence !== undefined && state.geometrySequence[f] === frameSequence && previousGeometry
+        ? previousGeometry : previous
         ? smoothNailGeometry(previous, measured, alpha)
         : measured;
-      geometrySmoothRef.current[f] = geometry;
+      state.geometry[f] = geometry;
+      state.geometrySequence[f] = frameSequence;
 
       const { cx, cy, length: nl, width: nw } = geometry;
 
@@ -823,8 +882,8 @@ export function ArView({
       let renderLength = nl;
       if (tex && frame && tex.width > 0 && tex.height > 0) {
         const plan = computeTextureRenderPlan(geometry, frame.height / frame.bodyWidth, 3,
-          fingerAdjustment?.lengthScale ?? nailScaleRef.current,
-          fingerAdjustment?.widthScale ?? nailScaleRef.current);
+          fingerAdjustment?.lengthScale ?? state.calibration.scale,
+          fingerAdjustment?.widthScale ?? state.calibration.scale);
         renderLength = plan.length;
         renderGeometry = { ...geometry, cx: plan.cx, cy: plan.cy, length: plan.length };
       }
@@ -833,11 +892,21 @@ export function ArView({
         ? textureLayerSize(textureDrawRect(frame, tex.width, tex.height, nw, renderLength), nw, renderLength)
         : null;
       const layer = layerSize
-        ? acquireNailLayerCanvas(f, layerSize.width, layerSize.height, preferLayerReadback)
+        ? acquireNailLayerCanvas(state, f, layerSize.width, layerSize.height, preferLayerReadback)
         : null;
 
+      ctx.save();
+      try {
+      if (segClip) {
+        const originalTransform = ctx.getTransform();
+        const m = segClip.transform;
+        ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+        ctx.clip(segClip.path);
+        ctx.setTransform(originalTransform);
+      }
       if (tex && frame && alphaShaped && layer) {
-        if (materialPipeline) materialPipeline.visible[f] = true;
+        materialPipeline?.visible.add(fingerKey);
+        deferredCpuMaterial?.visible.add(fingerKey);
         // 自带 alpha 轮廓的提取产物：纹理 + 材质在离屏合成，
         // source-atop 把材质层限制在纹理 alpha 内（不越出提取轮廓），
         // 再按延长后的渲染几何整体上屏。
@@ -847,13 +916,16 @@ export function ArView({
         const layerSignature = [
           textureLayerId(tex),
           f,
+          getArHandFingerCalibrationVersion(state, f),
           Math.round(glossFactor * 10),
           style?.shape ?? "",
         ].join("|");
 
         const nowMs = performance.now();
-        const layerReady = layer.drawnWidth > 0 && layer.drawnLength > 0 &&
-          (!materialPipeline || layer.signature === layerSignature);
+        const layerHasContent = layer.drawnWidth > 0 && layer.drawnLength > 0;
+        const layerMatchesSignature = layerHasContent && layer.signature === layerSignature;
+        const layerReady = layerHasContent &&
+          (!materialPipeline || layerMatchesSignature);
         // 尺寸只在相对变化超过容差时重建：上屏会按当前几何等比缩放，
         // 容差内的尺寸差不会体现为甲面大小偏差，只影响纹理重采样锐度。
         const sizeDelta = layerReady
@@ -881,8 +953,12 @@ export function ArView({
               ...(sizeChanged ? ["size"] : []),
               ...(lightChanged ? ["light"] : []),
             ];
-        // 单帧重建预算：把像素回读尖峰摊到后续帧，未重建的指继续用旧层缩放上屏。
-        const rebuildDue = rebuildWanted && (layerRebuildBudgetRef.current > 0 || !layerReady);
+        // 故障回退时初始空层也逐帧补齐，避免首张 Worker 失败后同帧重建五指。
+        const pendingCurrent = !!materialPipeline && layer.pendingSignature === layerSignature;
+        const deferCpuBuild = !!deferredCpuMaterial && materialFallbackRef.current;
+        const queueWorkerBuild = !!materialPipeline?.jobs.queueEnabled && !materialPipeline.jobs.closed;
+        const rebuildDue = rebuildWanted && !pendingCurrent &&
+          (queueWorkerBuild || deferCpuBuild || layerRebuildBudgetRef.current > 0 || (!layerHasContent && !materialFallbackRef.current));
 
         if (rebuildDue) {
           const material: ArMaterialParams = {
@@ -893,15 +969,28 @@ export function ArView({
           const commit = (bitmap?: ImageBitmap) => {
             layer.bitmap?.close();
             layer.bitmap = bitmap;
+            layer.sourceCanvas = undefined;
             layer.signature = layerSignature;
             layer.drawnWidth = nw;
             layer.drawnLength = renderLength;
             layer.drawnBrightness = env.brightness;
             layer.builtAt = performance.now();
           };
-          if (materialPipeline && !materialPipeline.jobs.closed && layerReady) {
+          if (materialPipeline && !materialPipeline.jobs.closed) {
             const epoch = materialPipeline.epoch;
+            const calibrationVersion = getArHandFingerCalibrationVersion(state, f);
             const liveTextureIds = (textures ?? []).flatMap(texture => texture ? [textureLayerId(texture)] : []);
+            const pendingToken = ++materialRequestSeqRef.current;
+            // 已登记纹理的 postMessage 可同步失败，回调可能在 submit 返回前清理此标记。
+            layer.pendingSignature = layerSignature;
+            layer.pendingToken = pendingToken;
+            const isCurrent = () => layer.pendingToken === pendingToken && layer.pendingSignature === layerSignature &&
+              materialPipelineRef.current === materialPipeline &&
+              materialPipeline.epoch === epoch && materialPipeline.visible.has(fingerKey) &&
+              state.active && handStatesRef.current.get(state.bindingId) === state &&
+              getArHandFingerCalibrationVersion(state, f) === calibrationVersion &&
+              modeRef.current === "texture" && texRef.current?.[f] === tex &&
+              (nailStylesRef.current?.[f] ?? null) === style && state.layers[f] === layer;
             const accepted = materialPipeline.jobs.submit(tex, {
               textureId: textureLayerId(tex),
               canvasWidth: layerCanvas.width,
@@ -921,64 +1010,123 @@ export function ArView({
                   // 下一帧主线程重建，避免故障回落同时重建五层。
                   layer.signature = "";
                   layer.builtAt = 0;
+                  layer.pendingSignature = undefined;
+                  layer.pendingToken = undefined;
                 }
                 return;
               }
-              if (materialPipelineRef.current !== materialPipeline ||
-                  materialPipeline.epoch !== epoch || !materialPipeline.visible[f] ||
-                  modeRef.current !== "texture" || texRef.current?.[f] !== tex ||
-                  (nailStylesRef.current?.[f] ?? null) !== style ||
-                  nailLayerSlotsRef.current[f] !== layer || layer.signature !== layerSignature) {
+              if (!isCurrent()) {
+                if (layer.pendingToken === pendingToken) {
+                  layer.pendingSignature = undefined;
+                  layer.pendingToken = undefined;
+                }
                 result.bitmap.close();
                 return;
               }
+              layer.pendingSignature = undefined;
+              layer.pendingToken = undefined;
               commit(result.bitmap);
-            });
-            if (accepted) layerRebuildBudgetRef.current -= 1;
-          } else {
-            layerRebuildBudgetRef.current -= 1;
-            const buildStartedAt = traceMaterialBuilds ? performance.now() : 0;
-            materialPainter.buildLayer(lctx, layerCanvas, tex, material);
-            if (traceMaterialBuilds) {
-              window.dispatchEvent(new CustomEvent("jiaru:ar-layer-build", {
-                detail: {
-                  sequence: frameSequence ?? null,
-                  finger: f,
-                  textureId: textureLayerId(tex),
-                  reasons: rebuildReasons,
-                  materialFallback: materialFallbackRef.current,
-                  durationMs: performance.now() - buildStartedAt,
-                  width: layerCanvas.width,
-                  height: layerCanvas.height,
-                  brightness: env.brightness,
-                  sizeDelta,
-                  lightDelta,
-                },
-              }));
+            }, queueWorkerBuild ? {
+              key: fingerKey,
+              isCurrent,
+              onDiscard: () => {
+                if (layer.pendingToken === pendingToken) {
+                  layer.pendingSignature = undefined;
+                  layer.pendingToken = undefined;
+                }
+              },
+              getLiveTextures: () => (texRef.current ?? []).flatMap(texture => texture ? [textureLayerId(texture)] : []),
+            } : undefined);
+            if (accepted) {
+              layerRebuildBudgetRef.current -= 1;
+            } else if (layer.pendingToken === pendingToken) {
+              layer.pendingSignature = undefined;
+              layer.pendingToken = undefined;
             }
-            commit();
+          } else {
+            const build = (executionSequence = frameSequence) => {
+              const buildStartedAt = traceMaterialBuilds ? performance.now() : 0;
+              materialPainter.buildLayer(lctx, layerCanvas, tex, material);
+              if (traceMaterialBuilds) {
+                window.dispatchEvent(new CustomEvent("jiaru:ar-layer-build", {
+                  detail: {
+                    sequence: executionSequence ?? null,
+                    finger: f,
+                    textureId: textureLayerId(tex),
+                    reasons: rebuildReasons,
+                    materialFallback: materialFallbackRef.current,
+                    durationMs: performance.now() - buildStartedAt,
+                    width: layerCanvas.width,
+                    height: layerCanvas.height,
+                    brightness: env.brightness,
+                    sizeDelta,
+                    lightDelta,
+                  },
+                }));
+              }
+              // 完成的 CPU 材质冻结为位图，复用现有位图绘制与释放路径。
+              // 缺少同步转移能力的环境继续使用原画布。
+              const bitmap = deferCpuBuild && typeof layerCanvas.transferToImageBitmap === "function"
+                ? layerCanvas.transferToImageBitmap()
+                : undefined;
+              commit(bitmap);
+            };
+            if (deferCpuBuild && deferredCpuMaterial && layerRebuildBudgetRef.current <= 0) {
+              const epoch = deferredCpuMaterial.epoch;
+              const calibrationVersion = getArHandFingerCalibrationVersion(state, f);
+              // 每指只保留最新几何和光照快照，执行时再校验会话及资源归属。
+              deferredCpuMaterial.jobs.set(fingerKey, {
+                isCurrent: () => deferredCpuMaterialRef.current === deferredCpuMaterial &&
+                  deferredCpuMaterial.epoch === epoch && deferredCpuMaterial.visible.has(fingerKey) &&
+                  state.active && handStatesRef.current.get(state.bindingId) === state &&
+                  getArHandFingerCalibrationVersion(state, f) === calibrationVersion &&
+                  materialFallbackRef.current && modeRef.current === "texture" &&
+                  texRef.current?.[f] === tex && (nailStylesRef.current?.[f] ?? null) === style &&
+                  state.layers[f] === layer,
+                run: build,
+              });
+            } else {
+              layerRebuildBudgetRef.current -= 1;
+              // 当前源帧尚未重建材质时，直接用剩余预算完成首指，减少一次等帧。
+              if (deferCpuBuild) {
+                deferredCpuMaterial?.jobs.delete(fingerKey);
+                if (materialFrame) cpuMaterialBuiltFramesRef.current.add(materialFrame);
+              }
+              build();
+            }
           }
         }
 
-        // 缓存层按构建时的档位尺寸绘制；上屏时按当前尺寸等比缩放，
-        // 甲面大小始终跟随几何，档位差不会变成尺寸偏差。
-        const drawW = layer.drawnWidth > 0 ? (layerCanvas.width * nw) / layer.drawnWidth : layerCanvas.width;
-        const drawH = layer.drawnLength > 0 ? (layerCanvas.height * renderLength) / layer.drawnLength : layerCanvas.height;
-        ctx.save();
-        applyNailGeometryTransform(ctx, renderGeometry);
-        ctx.drawImage(layer.bitmap ?? layerCanvas, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
-        ctx.restore();
+        // 同步回退重建可能已在本帧提交，绘制前读取最新缓存状态。
+        if (layer.drawnWidth > 0 && layer.drawnLength > 0 && layer.signature === layerSignature) {
+          // 缓存层按构建时的档位尺寸绘制；上屏时按当前尺寸等比缩放，
+          // 甲面大小始终跟随几何，档位差不会变成尺寸偏差。
+          const source = layer.bitmap ?? layer.sourceCanvas ?? layerCanvas;
+          const drawW = source.width * nw / layer.drawnWidth;
+          const drawH = source.height * renderLength / layer.drawnLength;
+          ctx.save();
+          try {
+          applyNailGeometryTransform(ctx, renderGeometry);
+          ctx.drawImage(source, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+          } finally { ctx.restore(); }
+          painted[f] = true;
+        }
+        // 当前纹理的保护层尚未就绪时等待下一帧，避免旧纹理或未保护的直绘上屏。
       } else {
         // ── 第一层：底色/纹理（连续采样）──
         ctx.save();
-        applyNailGeometryTransform(ctx, renderGeometry);
-
-        if (tex) {
+        try {
+        if (!tex && segClip) {
+          // 纯色直接覆盖当前可见像素；骨架甲型仅用于材质方向与光照。
+          paintArSegColor(ctx, segClip, color);
+        } else if (tex) {
+          applyNailGeometryTransform(ctx, renderGeometry);
           // 纹理模式（不透明位图或合成层不可用）：贝塞尔形状裁剪 + 连续摄影纹理采样
           drawNailShape(ctx, renderLength, nw, f, shapeProfile);
           ctx.clip();
           drawPhotoTexture(ctx, tex, renderLength, nw);
         } else {
+          applyNailGeometryTransform(ctx, renderGeometry);
           // 纯色模式：填充指甲形状（使用逐指形状参数）
           drawNailShape(ctx, nl, nw, f, shapeProfile);
           ctx.fillStyle = color;
@@ -986,30 +1134,37 @@ export function ArView({
           ctx.fill();
         }
 
-        ctx.restore();
+        } finally { ctx.restore(); }
 
         // ── 第二层：材质细节（菲涅尔 + 颗粒 + 暗角）──
         ctx.save();
+        try {
         applyNailGeometryTransform(ctx, renderGeometry);
         drawMaterialDetails(ctx, renderLength, nw, env.brightness, f, glossFactor * (tex ? .12 : 1), shapeProfile);
-        ctx.restore();
+        } finally { ctx.restore(); }
 
         // ── 第三层：镜面高光 ──
         ctx.save();
+        try {
         applyNailGeometryTransform(ctx, renderGeometry);
         drawSpecularHighlight(ctx, renderLength, nw, env.brightness, f, glossFactor * (tex ? .12 : 1), shapeProfile);
-        ctx.restore();
+        } finally { ctx.restore(); }
+        painted[f] = true;
       }
+      } finally { ctx.restore(); }
+
+      traceFinger?.(painted[f] ? "draw_submitted" : "material_pending", renderGeometry);
 
       // ── 当前校准指甲根标尺（仅用户开启时显示）──
-      if (showFitGuidesRef.current && f === activeFingerRef.current) {
-        fitGuideRef.current = { finger: f, raw: rawGeometry, rendered: renderGeometry,
-          fit: { lengthScale: fingerAdjustment?.lengthScale ?? nailScaleRef.current,
-            widthScale: fingerAdjustment?.widthScale ?? nailScaleRef.current,
-            rootOffset: fingerAdjustment?.rootOffset ?? nailOffsetRef.current,
+      if (painted[f] && showFitGuidesRef.current && state.bindingId === calibrationBindingRef.current && f === activeFingerRef.current) {
+        fitGuideRef.current = { finger: f, raw: fitGeometry, rendered: renderGeometry,
+          fit: { lengthScale: fingerAdjustment?.lengthScale ?? state.calibration.scale,
+            widthScale: fingerAdjustment?.widthScale ?? state.calibration.scale,
+            rootOffset: fingerAdjustment?.rootOffset ?? state.calibration.offset,
             sideOffset: fingerAdjustment?.sideOffset ?? 0, rotationOffset: fingerAdjustment?.rotationOffset ?? 0 },
           time: performance.now() };
         ctx.save();
+        try {
         applyNailGeometryTransform(ctx, renderGeometry);
         ctx.beginPath();
         ctx.moveTo(-nw / 2, (tex ? renderLength : nl) / 2);
@@ -1017,18 +1172,20 @@ export function ArView({
         ctx.lineWidth = Math.max(2, nw * 0.08);
         ctx.strokeStyle = "#ff8a73";
         ctx.stroke();
-        ctx.restore();
+        } finally { ctx.restore(); }
         const handles = fitHandlePoints(renderGeometry);
         ctx.save();
+        try {
         ctx.fillStyle = "#ff8a73";
         ctx.strokeStyle = "#fff";
         ctx.lineWidth = 2;
         for (const p of Object.values(handles)) {
           ctx.beginPath(); ctx.arc(p.x, p.y, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         }
-        ctx.restore();
+        } finally { ctx.restore(); }
       }
     }
+    return painted;
   }
 
   useEffect(() => {
@@ -1097,6 +1254,16 @@ export function ArView({
   }, [nailAdjustments]);
 
   useEffect(() => {
+    const binding = calibrationBindingRef.current;
+    const state = binding ? handStatesRef.current.get(binding) : undefined;
+    if (state?.active) {
+      updateArHandCalibration(state, { scale: nailScale, offset: nailOffset, adjustments: nailAdjustments });
+    }
+  }, [nailScale, nailOffset, nailAdjustments]);
+
+  useEffect(() => { calibrationChangeRef.current = onCalibrationChange; }, [onCalibrationChange]);
+
+  useEffect(() => {
     nailStylesRef.current = nailStyles ?? [];
   }, [nailStyles]);
 
@@ -1156,7 +1323,7 @@ export function ArView({
     const session = createArCameraSession(video);
     const { signal } = session;
     const probeParameters = window.location.hostname === "localhost" &&
-      (process.env.NODE_ENV === "development" || process.env.NEXT_PUBLIC_AR_WORKER_CANDIDATE === "1")
+      (process.env.NODE_ENV === "development" || process.env.NEXT_PUBLIC_AR_WORKER_CANDIDATE === "1" || SEG_FUSION_ENABLED)
       ? new URLSearchParams(window.location.search)
       : undefined;
     const traceFrame = probeParameters?.get("arTrace") === "1";
@@ -1164,50 +1331,152 @@ export function ArView({
     const useWorkerTracking = useWorkerCandidate || probeParameters?.get("arTracker") === "worker";
     const splitPalmMotion = probeParameters?.get("arPose") === "translation";
     const preferLayerReadback = useWorkerCandidate || probeParameters?.get("arLayers") === "readback";
-    let previousPalmFrame: {
-      points: { x: number; y: number }[];
-      mediaTime: number;
-      layout: string;
-      hand: Handedness["label"];
+    const identityTracker = createArHandIdentityTracker();
+    const handRecoverySelector = createArHandRecoverySelector();
+    let lastAcceptedMediaTime = -Infinity;
+    let trackingLayout: string | undefined;
+    let trackingEpoch = 0;
+    let lastSourceFrameAt = -Infinity;
+    let overlayTimer: ReturnType<typeof setTimeout> | undefined;
+    let activeRoiRequest: RoiRequestSnapshot | null = null;
+    let currentSegFrame: ArSegFrameIdentity | undefined;
+    let lastSegAcceptedSequence = -1;
+    let lastSegKeyframeAt = -Infinity;
+    let anonymousNailTrack: ArAnonymousNailsState | undefined;
+    let segEvidence: {
+      response: ArSegKeyframeResponse;
+      assignments: ArSegFingerAssignment[];
+      targets: ArSegFingerTarget[];
+      paths: Map<number, Path2D>;
+      runs: Map<number, ReturnType<typeof getArSegMaskRunRectangles>>;
+    } | undefined;
+    let latestTrackedResult: {
+      res: HandResults; frame: ArVideoFrame; identity: ArSegFrameIdentity; workerFrame: boolean;
+      identities: ReturnType<typeof identityTracker.update>;
+    } | undefined;
+    let pendingSeg: {
+      id: string;
+      identity: ArSegFrameIdentity;
+      bitmap?: ImageBitmap;
+      targets?: ArSegFingerTarget[];
+      sent: boolean;
+      response?: ArSegKeyframeResponse;
+      timer?: ReturnType<typeof setTimeout>;
     } | undefined;
     let lightSampler: ReturnType<typeof createArLightSampler> | undefined;
     function closeMaterialPipeline() {
+      deferredCpuMaterialRef.current?.jobs.clear();
+      deferredCpuMaterialRef.current = null;
       materialPipelineRef.current?.jobs.close();
       materialPipelineRef.current = null;
       materialFallbackRef.current = false;
-      for (const layer of nailLayerSlotsRef.current) {
-        if (!layer?.bitmap) continue;
-        layer.bitmap.close();
+      for (const layer of [...handStatesRef.current.values()].flatMap(state => state.layers)) {
+        if (!layer) continue;
+        layer.pendingSignature = undefined;
+        layer.pendingToken = undefined;
+        layer.bitmap?.close();
         layer.bitmap = undefined;
+        layer.sourceCanvas = undefined;
         layer.drawnWidth = 0;
+        layer.drawnLength = 0;
+        layer.signature = "";
       }
     }
     const canvas = cref.current;
     let workerOverlayPainted = false;
-    // 首个有效姿态直接建立逐指可见性，连续姿态才使用迟滞。
-    const workerVisibilityScores = Array<number>(5).fill(NaN);
     session.own(() => {
+      clearTimeout(overlayTimer);
       closeMaterialPipeline();
+      resetTrackingGeometry();
+      configureHandCountRef.current = null;
       fitGuideRef.current = null;
       fitDragRef.current = null;
       if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
     });
 
-    function resetTrackingGeometry() {
-      previousPalmFrame = undefined;
+    function clearSegRequest() {
+      if (pendingSeg) {
+        clearTimeout(pendingSeg.timer);
+        pendingSeg.bitmap?.close();
+      }
+      pendingSeg = undefined;
+      anonymousNailTrack = undefined;
+    }
+
+    function expireOverlay() {
+      if (signal.aborted) return;
+      workerOverlayPainted = false;
+      if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+      if (performance.now() - lastSourceFrameAt >= WORKER_OVERLAY_MAX_AGE_MS) {
+        resetTrackingGeometry();
+      } else {
+        materialPipelineRef.current?.visible.clear();
+        deferredCpuMaterialRef.current?.visible.clear();
+        deferredCpuMaterialRef.current?.jobs.clear();
+        fitGuideRef.current = null;
+        fitDragRef.current = null;
+      }
+      updateFingerVisibility(Array<boolean>(5).fill(false));
+    }
+
+    function retireHandBinding(bindingId: string) {
+      const state = handStatesRef.current.get(bindingId);
+      if (!state) return;
+      retireArHandRenderState(state, layer => {
+        layer.pendingToken = undefined;
+        layer.pendingSignature = undefined;
+        layer.bitmap?.close();
+        layer.bitmap = undefined;
+        layer.sourceCanvas = undefined;
+      });
+      handStatesRef.current.delete(bindingId);
+      for (let finger = 0; finger < 5; finger++) {
+        const key = arHandFingerKey(bindingId, finger);
+        materialPipelineRef.current?.visible.delete(key);
+        deferredCpuMaterialRef.current?.visible.delete(key);
+        deferredCpuMaterialRef.current?.jobs.delete(key);
+      }
+      if (calibrationBindingRef.current === bindingId) {
+        calibrationBindingRef.current = null;
+        fitGuideRef.current = null;
+        fitDragRef.current = null;
+      }
+    }
+
+    function resetTrackingGeometry(preserveHandBindings = false) {
+      latestTrackedResult = undefined;
+      trackingEpoch++;
+      lastSourceFrameAt = -Infinity;
+      activeRoiRequest = null;
+      handRecoverySelector.reset();
+      clearSegRequest();
+      segWorkerRef.current?.terminate();
+      segWorkerRef.current = null;
+      segEvidence = undefined;
+      anonymousNailTrack = undefined;
+      currentSegFrame = undefined;
+      lastSegAcceptedSequence = -1;
+      lastSegKeyframeAt = -Infinity;
+      if (preserveHandBindings) {
+        for (const state of handStatesRef.current.values()) resetArHandRenderGeometry(state);
+      } else {
+        identityTracker.reset();
+        for (const bindingId of handStatesRef.current.keys()) retireHandBinding(bindingId);
+        lastAcceptedMediaTime = -Infinity;
+      }
+      trackingLayout = undefined;
+      segInstancesRef.current = [];
+      const deferredCpuMaterial = deferredCpuMaterialRef.current;
+      if (deferredCpuMaterial) {
+        deferredCpuMaterial.epoch++;
+        deferredCpuMaterial.visible.clear();
+        deferredCpuMaterial.jobs.clear();
+      }
       const materialPipeline = materialPipelineRef.current;
       if (materialPipeline) {
         materialPipeline.epoch++;
-        materialPipeline.visible.fill(false);
+        materialPipeline.visible.clear();
       }
-      workerVisibilityScores.fill(NaN);
-      palmDepthSmoothRef.current = NaN;
-      geometrySmoothRef.current = Array.from({ length: 5 }, () => null);
-      smoothRef.current = Array.from({ length: 5 }, () => ({
-        tip: { x: NaN, y: NaN, z: NaN },
-        dip: { x: NaN, y: NaN, z: NaN },
-        pip: { x: NaN, y: NaN, z: NaN },
-      }));
       fitGuideRef.current = null;
       fitDragRef.current = null;
     }
@@ -1227,7 +1496,6 @@ export function ArView({
       setDiag([]);
       setRecognitionFailed(false);
       orientationRef.current = "none";
-      orientationCandidateRef.current = { orientation: "ambiguous", frames: 0 };
       resetTrackingGeometry();
       updateFingerVisibility([false, false, false, false, false]);
       setUserStarted(false);
@@ -1250,12 +1518,7 @@ export function ArView({
     // 同样立即停用摄像头。
     let lastFrameActivity = performance.now();
     let hadFrameActivity = false;
-    const stopBackgroundWatchdog = createBackgroundWatchdog({
-      onStall: teardownToInit,
-      lastActivity: () => lastFrameActivity,
-    });
     session.own(() => {
-      stopBackgroundWatchdog();
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("pagehide", handlePageHide);
     });
@@ -1368,6 +1631,18 @@ export function ArView({
           }
         }
         session.attachStream(stream);
+        // 相机获取后才启动停帧保护；权限等待期间由可见性与会话取消负责清理。
+        lastFrameActivity = performance.now();
+        session.own(createBackgroundWatchdog({
+          onStall: teardownToInit,
+          lastActivity: () => lastFrameActivity,
+        }));
+        // 模型初始化期间只观察实际新视频帧；跟踪就绪后撤销此心跳，
+        // 由跟踪结果接管，继续保护真正的推理或后台停摆。
+        const stopStartupFrames = startArVideoFrameLoop(video, async () => {
+          lastFrameActivity = performance.now();
+        });
+        session.own(stopStartupFrames);
         log("  摄像头获取成功 √");
 
         log("  等待视频就绪...");
@@ -1431,12 +1706,226 @@ export function ArView({
             minDetectionConfidence: 0.5,
             minTrackingConfidence: 0.5,
           });
+          await session.waitForTask(tracker.initialize(), scriptTimeout, "手部识别初始化超时（15s），请检查网络后重试");
           return tracker;
         }
 
-        function applyResults(res: HandResults, frame?: ArVideoFrame) {
+        function segFrameIdentity(frame: ArVideoFrame): ArSegFrameIdentity {
+          const rect = video.getBoundingClientRect();
+          return {
+            sessionEpoch: trackingEpoch, sequence: frame.sequence, mediaTime: frame.mediaTime,
+            capturedAt: frame.observedAt, sourceWidth: frame.width, sourceHeight: frame.height,
+            layoutKey: `${Math.round(rect.width)}:${Math.round(rect.height)}:${frame.width}:${frame.height}`,
+          };
+        }
+
+        let segWorkerReady = false;
+        function completeCapturedSeg() {
+            const pending = pendingSeg;
+            const response = pending?.response;
+            if (pending && response && !pending.targets &&
+                performance.now() - pending.identity.capturedAt > WORKER_OVERLAY_MAX_AGE_MS) {
+              clearSegRequest();
+              return;
+            }
+            if (!pending || !response || !pending.targets) return;
+            clearTimeout(pending.timer);
+            pendingSeg = undefined;
+            segEvidence = undefined;
+            segInstancesRef.current = [];
+            const rejection = !currentSegFrame ? "missing_current_frame" :
+              getArSegEvidenceRejectionReason(response, currentSegFrame, {
+              nowMs: performance.now(),
+              ...(lastSegAcceptedSequence >= 0 ? { lastAcceptedSequence: lastSegAcceptedSequence } : {}),
+            });
+            if (traceFrame) window.dispatchEvent(new CustomEvent("jiaru:ar-seg-decision", { detail: {
+              sequence: response.sequence, currentSequence: currentSegFrame?.sequence,
+              sourceAgeMs: performance.now() - response.capturedAt, elapsedMs: response.elapsedMs,
+              timings: response.timings,
+              reason: rejection, instanceCount: response.instances.length, targetCount: pending.targets.length,
+            } }));
+            if (rejection || !currentSegFrame) {
+              anonymousNailTrack = undefined;
+              return;
+            }
+            lastSegAcceptedSequence = response.sequence;
+            const assignments = assignArSegInstancesToFingers(pending.targets, response.instances, response)
+              .filter(item => handStatesRef.current.get(item.bindingId)?.active);
+            const paths = new Map<number, Path2D>();
+            const maskRuns = new Map<number, ReturnType<typeof getArSegMaskRunRectangles>>();
+            const pathInstances = assignments.length
+              ? assignments.map(assignment => ({ index: assignment.instanceIndex, instance: assignment.instance }))
+              : pending.targets.length === 0
+                ? response.instances.map((instance, index) => ({ index, instance }))
+                : [];
+            for (const item of pathInstances) {
+              const runs = getArSegMaskRunRectangles(item.instance.mask);
+              if (!runs.length) continue;
+              const path = new Path2D();
+              if (SEG_CONTOUR_ENABLED && item.instance.contour?.length) traceArSegContour(path, item.instance.contour);
+              else for (const run of runs) path.rect(run.x, run.y, run.width, run.height);
+              paths.set(item.index, path);
+              maskRuns.set(item.index, runs);
+            }
+            anonymousNailTrack = advanceArAnonymousNails(anonymousNailTrack, response, currentSegFrame, {
+              nowMs: performance.now(), sourceTargetCount: pending.targets.length,
+              paths,
+            });
+            segEvidence = { response, assignments, targets: pending.targets, paths, runs: maskRuns };
+            if (traceFrame) window.dispatchEvent(new CustomEvent("jiaru:ar-seg-assignment", { detail: {
+              sequence: response.sequence, targets: pending.targets,
+              assignments: assignments.map(({ bindingId, fingerId, instanceIndex }) => ({ bindingId, fingerId, instanceIndex })),
+              pathCount: paths.size,
+            } }));
+            segInstancesRef.current = response.instances;
+        }
+
+        function ensureSegWorker() {
+          if (segWorkerRef.current) return segWorkerRef.current;
+          const worker = new Worker(new URL("../workers/ar-nail-seg.worker.ts", import.meta.url), { type: "module" });
+          segWorkerReady = false;
+          const warmupTimer = setTimeout(() => {
+            if (segWorkerRef.current !== worker || segWorkerReady) return;
+            worker.terminate();
+            segWorkerRef.current = null;
+          }, 15_000);
+          session.own(() => clearTimeout(warmupTimer));
+          worker.onmessage = (event: MessageEvent<ArSegKeyframeResponse | ArSegWorkerReady | ArSegWorkerBooted | ArSegWorkerRaw>) => {
+            if (signal.aborted || segWorkerRef.current !== worker) return;
+            if ("type" in event.data) {
+              if (event.data.type === "raw") return;
+              if (event.data.type === "booted") worker.postMessage({ type: "warmup" });
+              else {
+                clearTimeout(warmupTimer);
+                segWorkerReady = event.data.available;
+              }
+              if (traceFrame) window.dispatchEvent(new CustomEvent("jiaru:ar-seg-ready", { detail: event.data }));
+              return;
+            }
+            const pending = pendingSeg;
+            const response = event.data;
+            if (signal.aborted || segWorkerRef.current !== worker || !pending || response.id !== pending.id) return;
+            if ((Object.keys(pending.identity) as (keyof ArSegFrameIdentity)[])
+              .some(key => response[key] !== pending.identity[key])) return;
+            pending.response = response;
+            completeCapturedSeg();
+            const latest = latestTrackedResult;
+            if (SEG_FUSION_ENABLED && latest &&
+                canRedrawArSegEvidence(segEvidence?.response, latest.identity, currentSegFrame, performance.now())) {
+              try { applyResults(latest.res, latest.frame, latest.workerFrame, true); }
+              catch { expireOverlay(); }
+            }
+          };
+          worker.onerror = () => {
+            if (segWorkerRef.current !== worker) return;
+            clearTimeout(warmupTimer);
+            segWorkerReady = false;
+            clearSegRequest();
+            worker.terminate();
+            segWorkerRef.current = null;
+            segEvidence = undefined;
+            anonymousNailTrack = undefined;
+            segInstancesRef.current = [];
+          };
+          segWorkerRef.current = worker;
+          return worker;
+        }
+
+        function dispatchCapturedSeg() {
+          const pending = pendingSeg;
+          if (!pending || pending.sent || !pending.bitmap || !segWorkerReady) return;
+          if (signal.aborted || pending.identity.sessionEpoch !== trackingEpoch ||
+              performance.now() - pending.identity.capturedAt > WORKER_OVERLAY_MAX_AGE_MS) {
+            clearSegRequest();
+            return;
+          }
+          try {
+            const worker = ensureSegWorker();
+            const bitmap = pending.bitmap;
+            const request: ArSegKeyframeRequest = { id: pending.id, ...pending.identity, imageBitmap: bitmap };
+            worker.postMessage(request, [bitmap]);
+            pending.bitmap = undefined;
+            pending.sent = true;
+          } catch {
+            clearSegRequest();
+          }
+        }
+
+        function captureSegKeyframe(source: CanvasImageSource, frame: ArVideoFrame) {
+          if (!SEG_FUSION_ENABLED || typeof Worker !== "function") return;
+          completeCapturedSeg();
+          ensureSegWorker();
+          if (!segWorkerReady || !shouldScheduleKeyframe(
+            performance.now(), lastSegKeyframeAt, SEG_KEYFRAME_INTERVAL_MS, !!pendingSeg,
+          )) return;
+          lastSegKeyframeAt = performance.now();
+          const pending: NonNullable<typeof pendingSeg> = {
+            id: `seg-${trackingEpoch}-${frame.sequence}`, identity: segFrameIdentity(frame), sent: false,
+          };
+          pendingSeg = pending;
+          pending.timer = setTimeout(() => {
+            if (pendingSeg !== pending) return;
+            clearSegRequest();
+            segWorkerRef.current?.terminate();
+            segWorkerRef.current = null;
+            segWorkerReady = false;
+          }, 15_000);
+          let copy: VideoFrame | undefined;
+          try {
+            if (typeof VideoFrame === "function" && source instanceof VideoFrame) copy = source.clone();
+            void createImageBitmap(copy ?? source).then(bitmap => {
+              if (signal.aborted || pendingSeg !== pending) { bitmap.close(); return; }
+              pending.bitmap = bitmap;
+              dispatchCapturedSeg();
+            }).catch(() => {
+              if (pendingSeg === pending) clearSegRequest();
+            }).finally(() => copy?.close());
+          } catch {
+            copy?.close();
+            clearSegRequest();
+          }
+        }
+
+        function currentSegClips(targets: ArSegFingerTarget[], frame: ArSegFrameIdentity) {
+          const result = new Map<string, Map<number, SegRenderClip>>();
+          const evidence = segEvidence;
+          if (!evidence || !isArSegEvidenceCurrent(evidence.response, frame, { nowMs: performance.now() })) {
+            segInstancesRef.current = [];
+            return result;
+          }
+          const layout = calculateCoverVideoLayout(frame.sourceWidth, frame.sourceHeight,
+            canvas?.width ?? 0, canvas?.height ?? 0);
+          for (const assignment of evidence.assignments) {
+            const target = targets.find(item => item.bindingId === assignment.bindingId && item.fingerId === assignment.fingerId);
+            const source = evidence.targets.find(item => item.bindingId === assignment.bindingId && item.fingerId === assignment.fingerId);
+            const path = evidence.paths.get(assignment.instanceIndex);
+            if (!target || !source || !path) continue;
+            const projection = getArSegMaskProjection(source, target, frame);
+            if (!projection) continue;
+            const clips = result.get(assignment.bindingId) ?? new Map<number, SegRenderClip>();
+            clips.set(assignment.fingerId, { path,
+              sourceRuns: evidence.runs.get(assignment.instanceIndex), sourceSequence: evidence.response.sequence,
+              transform: {
+              a: projection.a * layout.scale, b: projection.b * layout.scale,
+              c: projection.c * layout.scale, d: projection.d * layout.scale,
+              e: projection.e * layout.scale + layout.offsetX,
+              f: projection.f * layout.scale + layout.offsetY,
+            } });
+            result.set(assignment.bindingId, clips);
+          }
+          return result;
+        }
+
+        function applyResults(res: HandResults, frame: ArVideoFrame, workerFrame = true, repaint = false) {
           if (signal.aborted) return;
+          const cached = latestTrackedResult;
+          if (repaint && (!cached || cached.frame !== frame || cached.res !== res ||
+              !canRedrawArSegEvidence(segEvidence?.response, cached.identity, currentSegFrame, performance.now()))) return;
           const activityNow = performance.now();
+          if (activityNow - frame.observedAt >= WORKER_OVERLAY_MAX_AGE_MS) {
+            expireOverlay();
+            return;
+          }
           // 后台期间定时器若被节流，看门狗 tick 可能迟于恢复；首帧恢复时
           // 活动间隔已超阈值同样立即停用，避免用陈旧会话继续贴图。
           if (hadFrameActivity && activityNow - lastFrameActivity > AR_BACKGROUND_STALL_MS) {
@@ -1455,11 +1944,12 @@ export function ArView({
           const cw = Math.round(rect.width);
           const ch = Math.round(rect.height);
           if (cw > 0 && ch > 0 && (cvs.width !== cw || cvs.height !== ch)) {
+            if (repaint) return;
+            resetTrackingGeometry(Boolean(trackingLayout?.endsWith(`:${frame.width}:${frame.height}`)));
             cvs.width = cw;
             cvs.height = ch;
           }
-          if (!frame || workerOverlayPainted) ctx.clearRect(0, 0, cvs.width, cvs.height);
-          const replacedWorkerOverlay = workerOverlayPainted;
+          if (!workerFrame || workerOverlayPainted) ctx.clearRect(0, 0, cvs.width, cvs.height);
           workerOverlayPainted = false;
 
           // ── object-cover 坐标变换 ──
@@ -1479,15 +1969,53 @@ export function ArView({
           const tx2px = (nx: number) => nx * vw * scale + offsetX;
           const ty2py = (ny: number) => ny * vh * scale + offsetY;
 
+          const layout = `${cvs.width}:${cvs.height}:${vw}:${vh}`;
+          if (trackingLayout !== undefined && trackingLayout !== layout) {
+            resetTrackingGeometry(trackingLayout.endsWith(`:${vw}:${vh}`));
+          }
+          trackingLayout = layout;
+          const mediaTime = frame?.mediaTime ?? video.currentTime;
+          if (!Number.isFinite(mediaTime) || (repaint ? mediaTime !== lastAcceptedMediaTime : mediaTime <= lastAcceptedMediaTime)) return;
+          let identities: ReturnType<typeof identityTracker.update>;
+          try {
+            const hands = res.multiHandLandmarks ?? [];
+            if (hands.length > (twoHandRef.current ? 2 : 1)) throw new Error("手数配置与结果不一致");
+            identities = repaint && cached ? cached.identities : identityTracker.update({
+              mediaTime,
+              hands: hands.map((landmarks, index) => ({ landmarks, handedness: res.multiHandedness?.[index]?.label })),
+            });
+          } catch {
+            resetTrackingGeometry();
+            ctx.clearRect(0, 0, cvs.width, cvs.height);
+            updateFingerVisibility(Array<boolean>(5).fill(false));
+            return;
+          }
+          if (!repaint) {
+            lastAcceptedMediaTime = mediaTime;
+            lastSourceFrameAt = frame.observedAt;
+            for (const bindingId of identities.retiredBindingIds) retireHandBinding(bindingId);
+          }
+          currentSegFrame = segFrameIdentity(frame);
+          if (!repaint && SEG_FUSION_ENABLED) latestTrackedResult = { res, frame, workerFrame, identity: currentSegFrame, identities };
+          const segTargets = SEG_FUSION_ENABLED ? buildArSegFingerTargets(identities.assignments.map(item => ({
+            bindingId: item.bindingId, landmarks: res.multiHandLandmarks![item.detectionIndex],
+          }))) : [];
+          if (!repaint && pendingSeg?.identity.sessionEpoch === trackingEpoch && pendingSeg.identity.sequence === frame.sequence &&
+              pendingSeg.identity.mediaTime === frame.mediaTime) {
+            pendingSeg.targets = segTargets;
+            dispatchCapturedSeg();
+            completeCapturedSeg();
+          }
+          const segClips = SEG_FUSION_ENABLED ? currentSegClips(segTargets, currentSegFrame) : undefined;
+          materialPipelineRef.current?.visible.clear();
+          deferredCpuMaterialRef.current?.visible.clear();
+          layerRebuildBudgetRef.current = cpuMaterialBuiltFramesRef.current.has(frame)
+            ? 0 : NAIL_LAYER_REBUILDS_PER_FRAME;
+          const combinedVisibility = Array<boolean>(5).fill(false);
+
           if (res.multiHandLandmarks?.length) {
             emptyStreakRef.current = 0;
             lastHandBboxRef.current = bboxFromLandmarks(res.multiHandLandmarks[0]) ?? lastHandBboxRef.current;
-            if (SEG_FUSION_ENABLED) {
-              const tips: Record<number, TipPoint> = {};
-              const hand0 = res.multiHandLandmarks[0];
-              for (const fi of VOTE_FINGERS) tips[fi] = { x: hand0[fi * 4 + 3].x, y: hand0[fi * 4 + 3].y };
-              segTipsRef.current = tips;
-            }
             // 只在数值变化时触发 React 更新，避免逐帧重渲染整棵页面树。
             if (handCntUiRef.current !== res.multiHandLandmarks.length) {
               handCntUiRef.current = res.multiHandLandmarks.length;
@@ -1508,7 +2036,9 @@ export function ArView({
               // 同步左右手标识到 UI（使用有效 handedness；仅在变化时触发渲染）
               const nextHandLabel: "左手" | "右手" | null =
                 effectiveHandedness === "Right" ? "右手" : effectiveHandedness === "Left" ? "左手" : null;
-              if (handLabelUiRef.current !== nextHandLabel) {
+              const handBinding = identities.assignments.find(item => item.detectionIndex === h)?.bindingId;
+              if ((handBinding === calibrationBindingRef.current || (!calibrationBindingRef.current && h === 0)) &&
+                  handLabelUiRef.current !== nextHandLabel) {
                 handLabelUiRef.current = nextHandLabel;
                 setHandLabel(nextHandLabel);
               }
@@ -1520,45 +2050,67 @@ export function ArView({
                 z: p.z,
               })) as Landmark[];
 
-              // 全局朝向检测（4 传感器融合判定）
-              // 手心朝镜头 → 不渲染（手心没有指甲）
-              // 手背/侧手/模糊态 → 进入 paintNails，内部再用 isNailVisible 逐指过滤
+              // 全局朝向检测（4 传感器融合判定）；候选逐甲判断另用甲板朝向和像素证据。
               const palmZ = (lm[0].z + lm[5].z + lm[9].z + lm[17].z) / 4;
               const knuckleZ = (lm[2].z + lm[6].z + lm[10].z + lm[14].z + lm[18].z) / 5;
               const rawDepthDiff = palmZ - knuckleZ;
-              palmDepthSmoothRef.current = ema(
-                palmDepthSmoothRef.current,
+              const assignment = identities.assignments.find(item => item.detectionIndex === h);
+              if (!assignment) continue;
+              let state = handStatesRef.current.get(assignment.bindingId);
+              if (!state) {
+                state = createArHandRenderState<NailLayerSlot, NailFitAdjustment>(assignment.bindingId);
+                handStatesRef.current.set(assignment.bindingId, state);
+                if (!initialCalibrationBoundRef.current && !assignment.ambiguous) {
+                  state.calibration = { scale: nailScaleRef.current, offset: nailOffsetRef.current, adjustments: nailAdjustmentsRef.current };
+                  initialCalibrationBoundRef.current = true;
+                }
+              }
+              if (!calibrationBindingRef.current) {
+                const adjustments = Array.from({ length: 5 }, (_, finger) => ({
+                  lengthScale: state!.calibration.scale, widthScale: state!.calibration.scale,
+                  rootOffset: state!.calibration.offset, sideOffset: 0, rotationOffset: 0,
+                  ...state!.calibration.adjustments?.[finger],
+                }));
+                // 首次绘制前补齐默认值，UI 回传同一校准时保持材质版本。
+                state.calibration = { ...state.calibration, adjustments };
+                calibrationBindingRef.current = state.bindingId;
+                calibrationChangeRef.current?.({
+                  scale: state.calibration.scale, offset: state.calibration.offset, adjustments,
+                });
+              }
+              if (!repaint) state.palmDepth = ema(
+                state.palmDepth,
                 rawDepthDiff,
                 EMA_ALPHA_PALM
               );
-              const smoothDepthDiff = palmDepthSmoothRef.current;
+              const smoothDepthDiff = state.palmDepth;
 
               // 朝向拓扑基于推理帧几何，必须使用 MediaPipe 原始 handedness。
               // handFlip 只修正镜像后的用户可见左右手标签，不能影响朝向。
               const decision = shouldRenderNails(lm, smoothDepthDiff, rawHandedness);
-              const stableOrientation = updateStableOrientation(decision.orientation);
+              const stableOrientation = repaint ? state.orientation : updateStableOrientation(state, decision.orientation);
               // M1 先验开启时：palm 不再整帧硬拒，改由逐指甲板朝向门控；
               // 仅掌部中心出画仍整帧停贴。flag off 保持历史行为。
-              const dorsumNormal = GESTURE_PRIOR_ENABLED
-                ? computeHandDorsumNormal(lm, decision.orientation, smoothDepthDiff, vw * scale)
+              const dorsumNormal = GESTURE_PRIOR_ENABLED || SEG_FUSION_ENABLED
+                ? computeHandDorsumNormal(lm, decision.orientation, smoothDepthDiff, { x: cvs.width, y: cvs.height, z: vw * scale })
                 : null;
-              const renderNails = GESTURE_PRIOR_ENABLED
-                ? decision.reason !== "手部出画面"
+              const renderNails = GESTURE_PRIOR_ENABLED || SEG_FUSION_ENABLED
+                ? true
                 : (decision.render && stableOrientation !== "palm");
               let translation: ReturnType<typeof getCoherentPalmTranslation>;
-              if (splitPalmMotion) {
+              if (splitPalmMotion && !repaint) {
                 if (frame && rawHandedness && renderNails &&
                   decision.orientation === "dorsum" && stableOrientation === "dorsum") {
                   const layout = `${cvs.width}:${cvs.height}:${vw}:${vh}`;
                   const points = lm.map(point => ({ x: point.x * cvs.width, y: point.y * cvs.height }));
-                  const previous = previousPalmFrame;
-                  if (previous?.layout === layout && previous.hand === rawHandedness &&
+                  const previous = state.previousPalmFrame;
+                  if (previous?.layout === layout &&
                     frame.mediaTime > previous.mediaTime && frame.mediaTime - previous.mediaTime <= 0.1) {
                     translation = getCoherentPalmTranslation(previous.points, points);
                   }
-                  previousPalmFrame = { points, layout, mediaTime: frame.mediaTime, hand: rawHandedness };
+                  state.previousPalmFrame = { points, layout, mediaTime: frame.mediaTime };
                 } else {
-                  previousPalmFrame = undefined;
+                  state.previousPalmFrame = undefined;
                 }
               }
               if (traceFrame) {
@@ -1567,53 +2119,83 @@ export function ArView({
                 }));
               }
 
-              // 全局渲染门控：手心朝镜头时完全跳过贴图
-              // 只有手背/侧手/模糊态时才进入 paintNails 做逐指精细可见性判定
-              const visibilityScores = frame ? workerVisibilityScores : visibleSmoothRef.current;
+              // 默认路径保留整手门控；候选路径在 paintNails 中逐甲核验可见性与像素证据。
+              const visibilityScores = state.visibility;
               if (renderNails) {
                 const lightFrame = lightSampler?.read(video, cvs.width, cvs.height)
                   ?? readEnvLightFrame(video, cvs.width, cvs.height);
-                paintNails(
-                  ctx, lm, colRef.current, texRef.current,
+                const painted = paintNails(
+                  ctx, state, lm, colRef.current, texRef.current,
                   modeRef.current, cvs.width, cvs.height, lightFrame,
-                  vw * scale, dorsumNormal, visibilityScores, Boolean(frame && preferLayerReadback), translation,
+                  vw * scale, dorsumNormal, visibilityScores, Boolean(workerFrame && preferLayerReadback), translation,
                   frame?.sequence, traceFrame,
+                  segClips?.get(state.bindingId),
+                  SEG_FUSION_ENABLED || decision.orientation === "palm" || stableOrientation === "palm" || decision.reason === "手部出画面",
+                  frame,
                 );
-                if (frame) workerOverlayPainted = true;
+                for (let finger = 0; finger < 5; finger++) combinedVisibility[finger] ||= painted[finger];
+                workerOverlayPainted ||= painted.some(Boolean);
+              } else {
+                resetArHandRenderGeometry(state, true);
               }
 
               // 同步逐指可见性到 UI（从平滑值读取，阈值 0.5 判定显隐）
-              if (renderNails) {
-                const vis: boolean[] = [];
-                for (let fi = 0; fi < 5; fi++) {
-                  vis.push(visibilityScores[fi] >= VISIBILITY_SMOOTH_THRESHOLD);
-                }
-                updateFingerVisibility(vis);
-              } else {
-                updateFingerVisibility([false, false, false, false, false]);
-              }
             }
+            updateFingerVisibility(combinedVisibility);
           } else {
             emptyStreakRef.current += 1;
             if (handCntUiRef.current !== 0) {
               handCntUiRef.current = 0;
               setHandCnt(0);
             }
-            orientationCandidateRef.current = { orientation: "ambiguous", frames: 0 };
-            if (!frame || replacedWorkerOverlay) resetTrackingGeometry();
             if (orientationRef.current !== "none") {
               orientationRef.current = "none";
               setOrientation("none");
             }
-            updateFingerVisibility(
-              SEG_FUSION_ENABLED && segInstancesRef.current.length
-                ? paintSegFallback(ctx, segInstancesRef.current, colRef.current, texRef.current, modeRef.current, vw, vh, scale, tx2px, ty2py)
-                : [false, false, false, false, false],
-            );
+            updateFingerVisibility([false, false, false, false, false]);
+            if (SEG_FUSION_ENABLED && segEvidence && currentSegFrame && segEvidence.targets.length === 0) {
+              const anonymousNowMs = performance.now();
+              const renders = getArAnonymousNailRenders(segEvidence.response, currentSegFrame, {
+                nowMs: anonymousNowMs, handCount: 0, sourceTargetCount: segEvidence.targets.length,
+                availablePathCount: segEvidence.paths.size, mode: modeRef.current, colors: colRef.current,
+              }, anonymousNailTrack);
+              if (renders.length) {
+                const layout = calculateCoverVideoLayout(vw, vh, cvs.width, cvs.height);
+                for (const render of renders) {
+                  workerOverlayPainted = paintArAnonymousNailPaths(
+                    ctx, [render.path], render.color, composeArAnonymousNailTransform(render.sourceTransform, layout),
+                  ) || workerOverlayPainted;
+                }
+              }
+              if (traceFrame) window.dispatchEvent(new CustomEvent("jiaru:ar-anonymous-decision", { detail: {
+                frameSequence: frame.sequence, evidenceSequence: segEvidence.response.sequence,
+                sourceAgeMs: performance.now() - segEvidence.response.capturedAt,
+                candidateCount: segEvidence.response.instances.length,
+                nowMs: anonymousNowMs, currentFrame: currentSegFrame,
+                pathIndices: [...segEvidence.paths.keys()],
+                targets: anonymousNailTrack?.targets.map(({ id, instanceIndex, track, bounds }) => ({
+                  id, instanceIndex, bounds, previousSequence: track.previous?.sequence,
+                })),
+                submitted: renders.map(({ id, instanceIndex }) => ({ id, instanceIndex })),
+              } }));
+            }
           }
-          if (frame && replacedWorkerOverlay && !workerOverlayPainted && res.multiHandLandmarks?.length) {
-            resetTrackingGeometry();
+          clearTimeout(overlayTimer);
+          if (workerOverlayPainted) {
+            const deadline = Math.min(frame.observedAt + WORKER_OVERLAY_MAX_AGE_MS,
+              SEG_FUSION_ENABLED && segEvidence ? segEvidence.response.capturedAt + WORKER_OVERLAY_MAX_AGE_MS : Infinity);
+            const remainingMs = deadline - performance.now();
+            // A synchronous material build or diagnostic callback may cross the deadline.
+            // Clear before returning to the browser rather than presenting one expired frame.
+            if (remainingMs <= 0) expireOverlay();
+            else overlayTimer = setTimeout(expireOverlay, remainingMs);
           }
+          if (repaint && traceFrame) window.dispatchEvent(new CustomEvent("jiaru:ar-seg-redraw", { detail: {
+            frameSequence: frame.sequence, evidenceSequence: segEvidence?.response.sequence,
+            trackingAgeMs: performance.now() - frame.observedAt,
+            evidenceAgeMs: segEvidence ? performance.now() - segEvidence.response.capturedAt : undefined,
+            painted: workerOverlayPainted,
+          } }));
         }
 
         let consecutiveErrors = 0;
@@ -1631,55 +2213,102 @@ export function ArView({
           if (signal.aborted) return;
           trackerRef.current = tracker;
           session.own(() => { trackerRef.current = null; });
-          tracker.onResults(result => applyResults(result));
-
-          // M3 常驻粗分割 Worker + 关键帧调度（2–4fps，与主跟踪隔离）。
-          if (SEG_FUSION_ENABLED && typeof Worker !== "undefined") {
-            const segWorker = new Worker(
-              new URL("../workers/ar-nail-seg.worker.ts", import.meta.url),
-              { type: "module" },
-            );
-            segWorker.onmessage = (event: MessageEvent<ArSegKeyframeResponse>) => {
-              segBusyRef.current = false;
-              segInstancesRef.current = event.data.instances;
-              segHitsRef.current = updateSegHits(
-                segHitsRef.current,
-                segTipsRef.current,
-                event.data.instances,
-                SEG_ASSOC_RADIUS,
-                SEG_HOLD_FRAMES,
-              );
-            };
-            segWorker.onerror = () => { segBusyRef.current = false; };
-            session.own(() => { segWorker.terminate(); segWorkerRef.current = null; });
-            segWorkerRef.current = segWorker;
+          const preview = createArPreviewActivity(video, {
+            onSuspend() {
+              resetTrackingGeometry();
+              emptyStreakRef.current = 0;
+              lastHandBboxRef.current = null;
+              segInstancesRef.current = [];
+              if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+              updateFingerVisibility([false, false, false, false, false]);
+            },
+            onResume() {
+              if (performance.now() - lastFrameActivity > AR_BACKGROUND_STALL_MS) {
+                teardownToInit();
+                return;
+              }
+              hadFrameActivity = false;
+              lastFrameActivity = performance.now();
+            },
+            onIdleFrame() {
+              const now = performance.now();
+              if (now - lastFrameActivity > AR_BACKGROUND_STALL_MS) teardownToInit();
+              else lastFrameActivity = now;
+            },
+          });
+          session.own(preview.close);
+          let activePreviewTicket: ArPreviewTicket | undefined;
+          let activeLegacyFrame: ArVideoFrame | undefined;
+          let legacySequence = 0;
+          let legacyConfiguring = false;
+          let legacyRevision = 0;
+          let legacyTrackingTask: Promise<void> | undefined;
+          let desiredMaxHands: 1 | 2 = twoHandRef.current ? 2 : 1;
+          let legacyResultFailed = false;
+          const deferredPrimaryResult: { current: HandResults | undefined } = { current: undefined };
+          let roiRecoverySourceCanvas: HTMLCanvasElement | null = null;
+          let activeHandRecoveryCapture: { request: RoiRequestSnapshot; result: HandResults | null } | null = null;
+          function presentLegacyResult(result: HandResults, frame: ArVideoFrame) {
+            try {
+              applyResults(result, frame, false);
+            } catch (error) {
+              // SDK 回调内收敛绘制异常，让 send 正常完成并继续处理后续新帧。
+              legacyResultFailed = true;
+              if (traceFrame && consecutiveErrors === 0) log("Hands 结果绘制失败：" + String(error));
+              onTrackingError();
+              expireOverlay();
+            }
           }
-          async function sendSegKeyframe() {
-            const worker = segWorkerRef.current;
-            if (!worker || video.readyState < 2) return;
-            const vw = video.videoWidth, vh = video.videoHeight;
-            if (!vw || !vh) return;
-            const scale = Math.min(1, SEG_KEYFRAME_MAX_EDGE / Math.max(vw, vh));
-            let canvas = segCanvasRef.current;
-            if (!canvas) { canvas = document.createElement("canvas"); segCanvasRef.current = canvas; }
-            canvas.width = Math.max(8, Math.round(vw * scale));
-            canvas.height = Math.max(8, Math.round(vh * scale));
-            const ctx = canvas.getContext("2d");
-            if (!ctx) return;
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const bitmap = await createImageBitmap(imageData);
-            const request: ArSegKeyframeRequest = { id: `seg-${Date.now()}`, imageBitmap: bitmap };
-            segBusyRef.current = true;
-            segLastKeyframeRef.current = performance.now();
-            worker.postMessage(request, [bitmap]);
-          }
+          tracker.onResults(result => {
+            if (!legacyConfiguring && activeLegacyFrame && preview.isCurrent(activePreviewTicket)) {
+              if (ROI_TRACKING_ENABLED && twoHandRef.current) deferredPrimaryResult.current = result;
+              else presentLegacyResult(result, activeLegacyFrame);
+            }
+          });
+          configureHandCountRef.current = async maxHands => {
+            desiredMaxHands = maxHands;
+            if (legacyConfiguring) return;
+            legacyConfiguring = true;
+            legacyRevision++;
+            activePreviewTicket = undefined;
+            activeLegacyFrame = undefined;
+            clearTimeout(overlayTimer);
+            expireOverlay();
+            resetTrackingGeometry();
+            const stopConfigurationFrames = startArVideoFrameLoop(video, async frame => {
+              if (!signal.aborted) {
+                hadFrameActivity = true;
+                lastFrameActivity = frame.observedAt;
+              }
+            });
+            session.own(stopConfigurationFrames);
+            try {
+              await legacyTrackingTask;
+              let configured: 1 | 2;
+              do {
+                configured = desiredMaxHands;
+                if (signal.aborted) return;
+                await tracker.setOptions({ maxNumHands: configured, modelComplexity: 1,
+                  minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+              } while (configured !== desiredMaxHands);
+              hadFrameActivity = false;
+              lastFrameActivity = performance.now();
+            } catch (error) {
+              if (!signal.aborted) failSession(error);
+            } finally {
+              stopConfigurationFrames();
+              legacyConfiguring = false;
+            }
+          };
 
           // M2 ROI 丢手兜底：主跟踪连续丢手时，用上一帧包围盒裁剪窗复跑 Hands，
           // 恢复关键点映射回全帧并经漂移守卫后喂入同一 applyResults。
           async function sendRoiFallback() {
             const bootstrap = lastHandBboxRef.current == null;
-            const box = lastHandBboxRef.current ?? segBootstrapBox(segInstancesRef.current);
+            const freshInstances = currentSegFrame && segEvidence && isArSegEvidenceCurrent(
+              segEvidence.response, currentSegFrame, { nowMs: performance.now() },
+            ) ? segEvidence.response.instances : [];
+            const box = lastHandBboxRef.current ?? segBootstrapBox(freshInstances);
             if (!box || !window.Hands) return;
             const vw = video.videoWidth, vh = video.videoHeight;
             const crop = expandRoi(box, vw, vh, bootstrap ? 2.2 : 1.35);
@@ -1689,42 +2318,191 @@ export function ArView({
               session.own(() => rt.close());
               rt.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
               rt.onResults(r => {
-                const c = roiCropRef.current;
-                if (!c || !r.multiHandLandmarks?.length) return;
-                const remapped = r.multiHandLandmarks.map(hand => remapLandmarks(hand, c, vw, vh));
-                if (!roiSanity(remapped[0], box)) return;
-                applyResults({ multiHandLandmarks: remapped, multiHandedness: r.multiHandedness });
+                if (!preview.isCurrent(activePreviewTicket)) return;
+                const request = activeRoiRequest;
+                if (!request || request.epoch !== trackingEpoch || !isRoiRequestCurrent(request, activeRoiRequest, performance.now()) ||
+                    request.sourceWidth !== video.videoWidth || request.sourceHeight !== video.videoHeight ||
+                    !r.multiHandLandmarks?.length) return;
+                const remapped = r.multiHandLandmarks.map(hand => remapLandmarks(hand, request.crop, request.sourceWidth, request.sourceHeight));
+                if (!roiSanity(remapped[0], request.box)) return;
+                if (activeHandRecoveryCapture?.request === request) {
+                  activeHandRecoveryCapture.result = {
+                    multiHandLandmarks: [remapped[0]],
+                    multiHandedness: r.multiHandedness?.slice(0, 1),
+                  };
+                  return;
+                }
+                presentLegacyResult({ multiHandLandmarks: remapped, multiHandedness: r.multiHandedness }, {
+                  sequence: ++legacySequence, mediaTime: request.mediaTime, observedAt: request.capturedAt,
+                  width: request.sourceWidth, height: request.sourceHeight,
+                });
               });
               roiTrackerRef.current = rt;
             }
+            // 计时与源帧信息先冻结，画布准备和像素采集耗时一并计入请求年龄。
+            const request = createRoiRequestSnapshot({ box, crop, sourceWidth: vw, sourceHeight: vh,
+              mediaTime: video.currentTime, capturedAt: performance.now(), epoch: trackingEpoch });
+            if (!request) return;
             let canvas = roiCanvasRef.current;
             if (!canvas) { canvas = document.createElement("canvas"); roiCanvasRef.current = canvas; }
             canvas.width = Math.max(8, Math.round(crop.sw));
             canvas.height = Math.max(8, Math.round(crop.sh));
             const ctx = canvas.getContext("2d");
             if (!ctx) return;
-            ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, canvas.width, canvas.height);
-            roiCropRef.current = crop;
+            activeRoiRequest = request;
             try {
+              ctx.drawImage(video, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, canvas.width, canvas.height);
               await roiTrackerRef.current.send({ image: canvas as unknown as HTMLVideoElement });
             } catch { /* ROI 兜底失败保留主路径空态 */ }
+            finally { if (activeRoiRequest === request) activeRoiRequest = null; }
+          }
+
+          /** Recover one missing hand from the exact immutable frame used by the primary tracker. */
+          async function recoverMissingHand(source: HTMLCanvasElement, frame: ArVideoFrame, box: RoiBox): Promise<HandResults | null> {
+            if (!window.Hands || source.width !== frame.width || source.height !== frame.height ||
+                !preview.isCurrent(activePreviewTicket)) return null;
+            const crop = expandRoi(box, frame.width, frame.height, 1.35);
+            if (!crop) return null;
+            if (!roiTrackerRef.current) {
+              const rt = new window.Hands({ locateFile: resolveMediaPipeHandsAsset });
+              session.own(() => rt.close());
+              rt.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+              rt.onResults(r => {
+                if (!preview.isCurrent(activePreviewTicket)) return;
+                const request = activeRoiRequest;
+                if (!request || request.epoch !== trackingEpoch ||
+                    !isRoiRequestCurrent(request, activeRoiRequest, performance.now()) ||
+                    request.sourceWidth !== video.videoWidth || request.sourceHeight !== video.videoHeight ||
+                    !r.multiHandLandmarks?.length) return;
+                const remapped = remapLandmarks(r.multiHandLandmarks[0], request.crop, request.sourceWidth, request.sourceHeight);
+                if (!remapped.length || !roiSanity(remapped, request.box)) return;
+                if (activeHandRecoveryCapture?.request === request) {
+                  activeHandRecoveryCapture.result = {
+                    multiHandLandmarks: [remapped],
+                    multiHandedness: r.multiHandedness?.slice(0, 1),
+                  };
+                } else {
+                  presentLegacyResult({ multiHandLandmarks: [remapped], multiHandedness: r.multiHandedness?.slice(0, 1) }, {
+                    sequence: ++legacySequence, mediaTime: request.mediaTime, observedAt: request.capturedAt,
+                    width: request.sourceWidth, height: request.sourceHeight,
+                  });
+                }
+              });
+              roiTrackerRef.current = rt;
+            }
+            const request = createRoiRequestSnapshot({ box, crop, sourceWidth: frame.width, sourceHeight: frame.height,
+              mediaTime: frame.mediaTime, capturedAt: frame.observedAt, epoch: trackingEpoch });
+            if (!request) return null;
+            let canvas = roiCanvasRef.current;
+            if (!canvas) { canvas = document.createElement("canvas"); roiCanvasRef.current = canvas; }
+            canvas.width = Math.max(8, Math.round(crop.sw));
+            canvas.height = Math.max(8, Math.round(crop.sh));
+            const ctx = canvas.getContext("2d");
+            if (!ctx) return null;
+            activeRoiRequest = request;
+            activeHandRecoveryCapture = { request, result: null };
+            try {
+              ctx.drawImage(source, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, canvas.width, canvas.height);
+              await roiTrackerRef.current.send({ image: canvas as unknown as HTMLVideoElement });
+              return activeHandRecoveryCapture?.request === request ? activeHandRecoveryCapture.result : null;
+            } catch {
+              return null;
+            } finally {
+              if (activeRoiRequest === request) activeRoiRequest = null;
+              if (activeHandRecoveryCapture?.request === request) activeHandRecoveryCapture = null;
+            }
           }
 
           async function sendFrame() {
-            if (signal.aborted) return;
+            if (signal.aborted || legacyConfiguring) return;
+            const ticket = preview.begin();
+            if (!ticket) return;
+            activePreviewTicket = ticket;
+            const revision = legacyRevision;
+            const frame: ArVideoFrame = { sequence: ++legacySequence, mediaTime: video.currentTime,
+              observedAt: performance.now(), width: video.videoWidth, height: video.videoHeight };
+            activeLegacyFrame = frame;
+            deferredPrimaryResult.current = undefined;
+            legacyResultFailed = false;
             try {
-              await tracker.send({ image: video });
-              consecutiveErrors = 0;
-              if (ROI_TRACKING_ENABLED && emptyStreakRef.current >= 3 && (lastHandBboxRef.current || segInstancesRef.current.length)) {
+              let input: HTMLVideoElement | HTMLCanvasElement = video;
+              let snapshot: HTMLCanvasElement | undefined;
+              const needsRecoverySnapshot = ROI_TRACKING_ENABLED && twoHandRef.current;
+              const needsSegSnapshot = SEG_FUSION_ENABLED && shouldScheduleKeyframe(
+                performance.now(), lastSegKeyframeAt, SEG_KEYFRAME_INTERVAL_MS, !!pendingSeg,
+              );
+              if (needsRecoverySnapshot || needsSegSnapshot) {
+                snapshot = (needsRecoverySnapshot ? roiRecoverySourceCanvas : null) ?? document.createElement("canvas");
+                if (needsRecoverySnapshot) roiRecoverySourceCanvas = snapshot;
+                snapshot.width = frame.width;
+                snapshot.height = frame.height;
+                const context = snapshot.getContext("2d");
+                if (context) {
+                  // 跟踪、分割和双手重找共享本次源图；写入尺寸会清空画布，只初始化一次。
+                  context.drawImage(video, 0, 0);
+                  input = snapshot;
+                  if (needsSegSnapshot) captureSegKeyframe(snapshot, frame);
+                } else {
+                  snapshot = undefined;
+                }
+              }
+              legacyTrackingTask = tracker.send({ image: input as HTMLVideoElement });
+              await legacyTrackingTask;
+              if (legacyConfiguring || revision !== legacyRevision || !preview.isCurrent(ticket)) return;
+              if (!legacyResultFailed) consecutiveErrors = 0;
+              const primary = deferredPrimaryResult.current as HandResults | undefined;
+              if (ROI_TRACKING_ENABLED && twoHandRef.current && primary) {
+                deferredPrimaryResult.current = undefined;
+                const primaryHands = (primary.multiHandLandmarks ?? []).map((landmarks, index) => ({
+                  landmarks,
+                  handedness: primary.multiHandedness?.[index]?.label,
+                }));
+                let combined = primary;
+                let recoveryTarget: ReturnType<typeof handRecoverySelector.update>["target"] = null;
+                try {
+                  recoveryTarget = handRecoverySelector.update({ mediaTime: frame.mediaTime,
+                    hands: primaryHands, layoutVersion: `${frame.width}:${frame.height}` }).target;
+                } catch {
+                  handRecoverySelector.reset();
+                }
+                if (recoveryTarget && snapshot) {
+                  const recovered = await recoverMissingHand(snapshot, frame, recoveryTarget.box);
+                  if (legacyConfiguring || revision !== legacyRevision || !preview.isCurrent(ticket)) return;
+                  const recoveredLandmarks = recovered?.multiHandLandmarks?.[0];
+                  if (recoveredLandmarks) {
+                    const recoveredLabel = recovered.multiHandedness?.[0]?.label;
+                    const accepted = mergeArHandRecovery(primaryHands, {
+                      landmarks: recoveredLandmarks,
+                      handedness: recoveredLabel,
+                    }, recoveryTarget.box);
+                    if (accepted) {
+                      const label = accepted.handedness?.toLowerCase() === "left" ? "Left"
+                        : accepted.handedness?.toLowerCase() === "right" ? "Right" : null;
+                      combined = {
+                        ...primary,
+                        multiHandLandmarks: [...(primary.multiHandLandmarks ?? []), accepted.landmarks.map(point => ({
+                          x: point.x, y: point.y, z: point.z ?? 0,
+                        }))],
+                        multiHandedness: [...(primary.multiHandedness ?? []), { label, score: 0 }],
+                      };
+                    }
+                  }
+                }
+                presentLegacyResult(combined, frame);
+                if (!recoveryTarget && primaryHands.length === 0 &&
+                    (lastHandBboxRef.current || segInstancesRef.current.length)) await sendRoiFallback();
+              } else if (ROI_TRACKING_ENABLED && emptyStreakRef.current >= 3 && (lastHandBboxRef.current || segInstancesRef.current.length)) {
                 await sendRoiFallback();
               }
-              if (SEG_FUSION_ENABLED && shouldScheduleKeyframe(performance.now(), segLastKeyframeRef.current, SEG_KEYFRAME_INTERVAL_MS, segBusyRef.current)) {
-                await sendSegKeyframe();
-              }
             } catch {
-              onTrackingError();
+              if (preview.isCurrent(ticket)) onTrackingError();
+            } finally {
+              activePreviewTicket = undefined;
+              activeLegacyFrame = undefined;
+              legacyTrackingTask = undefined;
             }
           }
+          stopStartupFrames();
           if (probeParameters?.get("arScheduler") === "video-frame") {
             session.own(startArVideoFrameLoop(video, sendFrame));
           } else {
@@ -1747,7 +2525,7 @@ export function ArView({
           try {
             workerTracker = createArWorkerTracker();
             session.own(workerTracker.close);
-            await workerTracker.initialize();
+            await workerTracker.initialize({ maxHands: twoHandRef.current ? 2 : 1 });
           } catch (error) {
             workerTracker?.close();
             workerTracker = undefined;
@@ -1758,12 +2536,17 @@ export function ArView({
 
         if (workerTracker) {
           const tracker = workerTracker;
+          deferredCpuMaterialRef.current = {
+            epoch: 0, visible: new Set(), jobs: new Map(),
+          };
           if (useWorkerCandidate) {
             materialFallbackRef.current = false;
             try {
               materialPipelineRef.current = {
-                jobs: createArMaterialJobs(materialPainter.getGrainData),
-                epoch: 0, visible: Array<boolean>(5).fill(false),
+                jobs: createArMaterialJobs(materialPainter.getGrainData, {
+                  maxQueuedJobs: process.env.NEXT_PUBLIC_AR_MATERIAL_BURST === "1" ? 10 : 0,
+                }),
+                epoch: 0, visible: new Set(),
               };
             } catch (error) {
               materialFallbackRef.current = true;
@@ -1778,24 +2561,58 @@ export function ArView({
               if (traceFrame) log("环境光 Worker 初始化失败：" + String(error));
             }
           }
-          let overlayTimer: ReturnType<typeof setTimeout> | undefined;
           let captureSource: "track" | "video-frame" = "video-frame";
           let workerActive = true;
           let workerErrors = 0;
+          let previewVisible = true;
+          let previewEpoch = 0;
+          let previewResumedAt = -Infinity;
+          let configuringTracker = false;
+          let configurationRevision = 0;
+          let desiredWorkerMaxHands: 1 | 2 = twoHandRef.current ? 2 : 1;
+          let previewObserver: IntersectionObserver | undefined;
           session.own(() => clearTimeout(overlayTimer));
-          function expireOverlay() {
-            if (signal.aborted || !workerOverlayPainted) return;
-            workerOverlayPainted = false;
-            if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+          session.own(() => previewObserver?.disconnect());
+          configureHandCountRef.current = async maxHands => {
+            desiredWorkerMaxHands = maxHands;
+            if (signal.aborted || !workerActive || configuringTracker) return;
+            configuringTracker = true;
+            configurationRevision++;
+            previewEpoch++;
+            clearTimeout(overlayTimer);
+            expireOverlay();
             resetTrackingGeometry();
-            updateFingerVisibility([false, false, false, false, false]);
-          }
+            const stopConfigurationFrames = startArVideoFrameLoop(video, async frame => {
+              if (!signal.aborted) {
+                hadFrameActivity = true;
+                lastFrameActivity = frame.observedAt;
+              }
+            });
+            session.own(stopConfigurationFrames);
+            try {
+              let configured: 1 | 2;
+              do {
+                configured = desiredWorkerMaxHands;
+                await tracker.configure({ maxHands: configured });
+              } while (!signal.aborted && configured !== desiredWorkerMaxHands);
+              previewResumedAt = performance.now();
+              hadFrameActivity = false;
+              lastFrameActivity = previewResumedAt;
+            } catch (error) {
+              if (!signal.aborted) onWorkerError(error);
+            } finally {
+              stopConfigurationFrames();
+              configuringTracker = false;
+            }
+          };
 
           function onWorkerError(error: unknown) {
             if (signal.aborted || !workerActive) return;
             workerErrors += 1;
             if (!tracker.closed && workerErrors < 3) return;
             workerActive = false;
+            previewObserver?.disconnect();
+            previewVisible = true;
             stopWorkerFrames();
             tracker.close();
             lightSampler?.close();
@@ -1805,7 +2622,6 @@ export function ArView({
             expireOverlay();
             resetTrackingGeometry();
             orientationRef.current = "none";
-            orientationCandidateRef.current = { orientation: "ambiguous", frames: 0 };
             setOrientation("none");
             consecutiveErrors = 0;
             log("Worker 取帧或推理失败，切换 Hands：" + String(error));
@@ -1814,50 +2630,105 @@ export function ArView({
 
           log("Worker 跟踪器就绪");
           async function trackFrame(frame: ArCapturedFrame) {
+            if (signal.aborted || !workerActive || configuringTracker || !previewVisible || frame.observedAt < previewResumedAt) return;
+            const epoch = previewEpoch;
+            const configuration = configurationRevision;
             let result: Awaited<ReturnType<typeof tracker.track>>;
             try {
-              result = await tracker.track(frame);
+              captureSegKeyframe(frame.image, frame);
+              const tracking = tracker.track(frame);
+              // 先提交唯一在途的跟踪帧，再让上一帧所需的 CPU 材质与推理重叠。
+              // 按指轮转，每次最多执行一项，避免低序号手指持续占用重建机会。
+              try {
+                const deferredCpuMaterial = deferredCpuMaterialRef.current;
+                if (!signal.aborted && workerActive && !tracker.closed && materialFallbackRef.current && deferredCpuMaterial &&
+                    !cpuMaterialBuiltFramesRef.current.has(frame)) {
+                  for (const [fingerKey, job] of deferredCpuMaterial.jobs) {
+                    deferredCpuMaterial.jobs.delete(fingerKey);
+                    if (!job.isCurrent()) continue;
+                    cpuMaterialBuiltFramesRef.current.add(frame);
+                    job.run(frame.sequence);
+                    break;
+                  }
+                }
+              } catch (error) {
+                // 材质失败单独记录，已提交的跟踪结果仍须等待和处理。
+                console.warn("[AR] CPU 材质重建失败", error);
+              }
+              result = await tracking;
             } catch (error) {
+              if (configuration !== configurationRevision || configuringTracker) return;
               onWorkerError(error);
               return;
             }
-            if (signal.aborted || !workerActive) return;
+            if (signal.aborted || !workerActive || !previewVisible || epoch !== previewEpoch) return;
             workerErrors = 0;
-            try {
-              const deadline = frame.observedAt + WORKER_OVERLAY_MAX_AGE_MS;
-              const fresh = performance.now() < deadline;
-              if (fresh) {
-                // 将 Tasks 左右手标签转换为渲染器沿用的 Hands 约定。
-                const labels = result.handedness.map(label => ({
-                  label: label === "Left" ? "Right" as const : label === "Right" ? "Left" as const : null,
-                  score: 0,
-                }));
-                applyResults({
-                  multiHandLandmarks: result.landmarks,
-                  multiHandedness: labels,
-                }, frame);
+            const present = () => {
+              if (signal.aborted || !workerActive || !previewVisible || epoch !== previewEpoch) return;
+              try {
+                const deadline = frame.observedAt + WORKER_OVERLAY_MAX_AGE_MS;
+                const fresh = performance.now() < deadline;
+                if (fresh) {
+                  // 将 Tasks 左右手标签转换为渲染器沿用的 Hands 约定。
+                  const labels = result.handedness.map(label => ({
+                    label: label === "Left" ? "Right" as const : label === "Right" ? "Left" as const : null,
+                    score: 0,
+                  }));
+                  applyResults({
+                    multiHandLandmarks: result.landmarks,
+                    multiHandedness: labels,
+                  }, frame);
+                } else {
+                  expireOverlay();
+                }
+                consecutiveErrors = 0;
+                if (traceFrame) {
+                  window.dispatchEvent(new CustomEvent("jiaru:ar-tracked-frame", {
+                    detail: { sequence: result.sequence, computeMs: result.computeMs, ageMs: performance.now() - frame.observedAt, fresh, captureSource },
+                  }));
+                }
+              } catch (error) {
+                if (traceFrame && consecutiveErrors === 0) log("Worker 结果绘制失败：" + String(error));
+                onTrackingError();
+              }
+            };
+            // 正常材质与纯色先提交下一跟踪帧；CPU 回退沿用原有绘制和重建顺序。
+            if (useWorkerCandidate && (modeRef.current === "color" || !materialFallbackRef.current)) return present;
+            present();
+          }
+          // 完全离屏时省去帧快照、推理及材质更新；回到预览后只接收新的姿态。
+          // 仍由实际视频帧维持活动心跳，切后台停帧时保留原有停用保护。
+          if (useWorkerCandidate && probeParameters?.get("arCapture") !== "track" &&
+              typeof IntersectionObserver === "function") {
+            previewObserver = new IntersectionObserver(entries => {
+              if (signal.aborted || !workerActive) return;
+              const entry = entries.find(item => item.target === video);
+              if (!entry || entry.isIntersecting === previewVisible) return;
+              previewVisible = entry.isIntersecting;
+              previewEpoch++;
+              if (!previewVisible) {
                 clearTimeout(overlayTimer);
-                if (workerOverlayPainted) overlayTimer = setTimeout(expireOverlay, Math.max(0, deadline - performance.now()));
-              } else {
                 expireOverlay();
+                resetTrackingGeometry();
+              } else {
+                hadFrameActivity = false;
+                previewResumedAt = performance.now();
+                lastFrameActivity = previewResumedAt;
               }
-              consecutiveErrors = 0;
-              if (traceFrame) {
-                window.dispatchEvent(new CustomEvent("jiaru:ar-tracked-frame", {
-                  detail: { sequence: result.sequence, computeMs: result.computeMs, ageMs: performance.now() - frame.observedAt, fresh, captureSource },
-                }));
-              }
-            } catch (error) {
-              if (traceFrame && consecutiveErrors === 0) log("Worker 结果绘制失败：" + String(error));
-              onTrackingError();
-            }
+            });
+            previewObserver.observe(video);
           }
           const videoTrack = stream.getVideoTracks()[0];
+          stopStartupFrames();
           const stopRawFrames = probeParameters?.get("arCapture") === "track" && videoTrack
             ? startArTrackFrameLoop(videoTrack, trackFrame, onWorkerError)
             : undefined;
           if (stopRawFrames) captureSource = "track";
-          const stopWorkerFrames = stopRawFrames ?? startCapturedArVideoFrameLoop(video, trackFrame, onWorkerError);
+          const stopWorkerFrames = stopRawFrames ?? startCapturedArVideoFrameLoop(video, trackFrame, onWorkerError, () => {
+            if (previewVisible) return true;
+            lastFrameActivity = performance.now();
+            return false;
+          });
           session.own(stopWorkerFrames);
         } else {
           await startLegacyTracking();
@@ -2007,14 +2878,14 @@ export function ArView({
               <button
                 type="button"
                 onClick={resetCameraStart}
-                className="rounded-full bg-[var(--surface)] px-4 py-2 text-xs font-semibold text-[#ac5145] shadow-sm active:scale-95"
+                className="rounded-full bg-[var(--surface)] px-4 py-2 text-xs font-semibold text-[var(--coral-text)] shadow-sm active:scale-95"
               >
                 我已允许，重新尝试
               </button>
             </div>
           )}
           <div className="mt-4 w-32 h-1 bg-white/20 rounded-full overflow-hidden">
-            <div className="h-full w-3/5 bg-[#ac5145] rounded-full animate-pulse" />
+            <div className="h-full w-3/5 bg-[var(--coral)] rounded-full animate-pulse" />
           </div>
         </div>
       )}
@@ -2030,7 +2901,7 @@ export function ArView({
             <button
               type="button"
               onClick={resetCameraStart}
-              className="rounded-full bg-[var(--surface)] px-4 py-2 text-xs font-semibold text-[#ac5145] shadow-sm active:scale-95"
+              className="rounded-full bg-[var(--surface)] px-4 py-2 text-xs font-semibold text-[var(--coral-text)] shadow-sm active:scale-95"
             >
               重试
             </button>
@@ -2056,21 +2927,14 @@ export function ArView({
               type="button"
               aria-pressed={twoHand}
               onClick={() => {
-                setTwoHand((v) => {
-                  const next = !v;
-                  twoHandRef.current = next;
-                  trackerRef.current?.setOptions({
-                    maxNumHands: next ? 2 : 1,
-                    modelComplexity: 1,
-                    minDetectionConfidence: 0.5,
-                    minTrackingConfidence: 0.5,
-                  });
-                  return next;
-                });
+                const next = !twoHandRef.current;
+                twoHandRef.current = next;
+                setTwoHand(next);
+                void configureHandCountRef.current?.(next ? 2 : 1);
               }}
               className={`px-2.5 py-1 min-h-11 text-[12px] rounded-full border transition-[transform,background-color,border-color,box-shadow,color]
                 ${twoHand
-                  ? "bg-pink-500/60 text-white border-pink-400/60 shadow-sm shadow-pink-500/20"
+                  ? "bg-[var(--coral)] text-[var(--button-text)] border-[var(--coral)] shadow-sm shadow-pink-500/20"
                   : "bg-black/40 text-white/85 border-white/20 hover:bg-black/50"
                 }`}
             >
@@ -2088,7 +2952,7 @@ export function ArView({
             }}
             className={`px-2.5 py-1 text-[12px] rounded-full border transition-[transform,background-color,border-color,box-shadow,color]
               ${handFlip
-                ? "bg-pink-500/60 text-white border-pink-400/60 shadow-sm shadow-pink-500/20"
+                ? "bg-[var(--coral)] text-[var(--button-text)] border-[var(--coral)] shadow-sm shadow-pink-500/20"
                 : "bg-black/40 text-white/85 border-white/20 hover:bg-black/50"
               }`}
           >

@@ -1508,7 +1508,7 @@ function EditorPageBody({
             {showRestoreBanner && (
               <div
                 role="status"
-                className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-pink-100 bg-[var(--coral-soft)] px-4 py-3 text-sm text-[#a34b3f]"
+                className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-pink-100 bg-[var(--coral-soft)] px-4 py-3 text-sm text-[var(--coral-text)]"
               >
                 <span>上次编辑未保存，重新上传原图可恢复。</span>
                 <button
@@ -1518,7 +1518,7 @@ function EditorPageBody({
                     clearEditorDraft(getSessionStorage());
                     setShowRestoreBanner(false);
                   }}
-                  className="rounded-xl border border-pink-200 bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[#6f7066] transition hover:text-[#ac5145]"
+                  className="rounded-xl border border-pink-200 bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--muted)] transition hover:text-[var(--coral-text)]"
                 >
                   忽略并清除
                 </button>
@@ -1551,14 +1551,14 @@ function EditorPageBody({
                 )}
               </section>
               <aside className="rounded-[28px] bg-[var(--surface)] p-5 shadow-[var(--neu-out-md)]">
-                <span className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--coral-soft)]"><Icon name="sparkles" className="h-5 w-5 text-[#a34b3f]" /></span>
-                <h2 className="mt-5 text-lg font-semibold text-[#292a27]">让贴合更自然</h2>
-                <ul className="mt-4 space-y-2.5 text-sm leading-6 text-[#6f7066]">
+                <span className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--coral-soft)]"><Icon name="sparkles" className="h-5 w-5 text-[var(--coral-text)]" /></span>
+                <h2 className="mt-5 text-lg font-semibold text-[var(--ink)]">让贴合更自然</h2>
+                <ul className="mt-4 space-y-2.5 text-sm leading-6 text-[var(--muted)]">
                   <li className="flex items-start gap-2.5"><span aria-hidden className="mt-2.5 h-1 w-1 shrink-0 rounded-full bg-[var(--coral)]" /><span>光线均匀、五指清晰的正面手部照片</span></li>
                   <li className="flex items-start gap-2.5"><span aria-hidden className="mt-2.5 h-1 w-1 shrink-0 rounded-full bg-[var(--coral)]" /><span>上传后辅助定位甲面，可手动调整</span></li>
                   <li className="flex items-start gap-2.5"><span aria-hidden className="mt-2.5 h-1 w-1 shrink-0 rounded-full bg-[var(--coral)]" /><span>点选套装贴合，或钉选单张逐指搭配</span></li>
                 </ul>
-                <div className="mt-6 rounded-2xl border border-pink-100/70 bg-pink-50/55 px-4 py-3 text-xs leading-5 text-[#6f7066]"><Icon name="lock" className="mr-1.5 inline h-4 w-4 align-[-3px]" />照片默认不上传；改进计划可在隐私页关闭</div>
+                <div className="mt-6 rounded-2xl border border-pink-100/70 bg-pink-50/55 px-4 py-3 text-xs leading-5 text-[var(--muted)]"><Icon name="lock" className="mr-1.5 inline h-4 w-4 align-[-3px]" />照片默认不上传；改进计划可在隐私页关闭</div>
               </aside>
             </div>
           </>
@@ -1568,7 +1568,7 @@ function EditorPageBody({
             <div className="flex min-w-0 flex-col gap-5">
             <section className="rounded-[30px] bg-[var(--surface)] p-4 shadow-[var(--neu-out-md)]  sm:p-6">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs text-[#6f7066]">
+                <p className="text-xs text-[var(--muted)]">
                   {showFrames ? "显示甲面框中" : "甲面框已隐藏"} · 贴合 {placements.length} 处
                 </p>
                 <div className="flex gap-2">
@@ -1576,16 +1576,16 @@ function EditorPageBody({
                     onClick={() => setShowFrames((value) => !value)}
                     className={`rounded-xl border px-3 py-1.5 text-xs transition ${
                       showFrames
-                        ? "border-pink-200 bg-[var(--coral-soft)] text-[#a34b3f]"
-                        : "border-pink-100 bg-[var(--surface)] text-[#6f7066] hover:text-[#ac5145]"
+                        ? "border-pink-200 bg-[var(--coral-soft)] text-[var(--coral-text)]"
+                        : "border-pink-100 bg-[var(--surface)] text-[var(--muted)] hover:text-[var(--coral-text)]"
                     }`}
                   >
                     {showFrames ? "隐藏甲面框" : "显示甲面框"}
                   </button>
                   <button
                     onClick={() => setAddingFrame((value) => !value)}
-                    className={`rounded-xl px-3 py-1.5 text-xs font-medium text-white shadow-[var(--neu-out-sm)] transition hover:-translate-y-0.5 active:scale-95 ${
-                      addingFrame ? "bg-[#a34b3f]" : "bg-[var(--coral)]"
+                    className={`rounded-xl px-3 py-1.5 text-xs font-medium text-[var(--button-text)] shadow-[var(--neu-out-sm)] transition hover:-translate-y-0.5 active:scale-95 ${
+                      addingFrame ? "bg-[var(--coral-text)]" : "bg-[var(--coral)]"
                     }`}
                   >
                     {addingFrame ? "结束添加" : "添加甲面"}
@@ -1616,7 +1616,7 @@ function EditorPageBody({
                   onReset={handleReset}
                 />
                 {detecting && (
-                  <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-3 rounded-2xl bg-[#292a27]/85 px-4 py-3 text-sm text-white">
+                  <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-3 rounded-2xl bg-[var(--ink)]/85 px-4 py-3 text-sm text-[var(--button-text)]">
                     <span role="status">正在识别甲面…</span>
                     <button
                       onClick={skipDetection}
@@ -1627,7 +1627,7 @@ function EditorPageBody({
                   </div>
                 )}
                 {!detecting && addingFrame && (
-                  <div className="pointer-events-none absolute inset-x-3 top-3 rounded-2xl bg-[var(--coral)]/90 px-4 py-3 text-center text-sm text-white shadow-lg">
+                  <div className="pointer-events-none absolute inset-x-3 top-3 rounded-2xl bg-[var(--coral)]/90 px-4 py-3 text-center text-sm text-[var(--button-text)] shadow-lg">
                     添加模式：在空白处点击即可新建甲面框并贴合当前纹理
                   </div>
                 )}
@@ -1675,8 +1675,8 @@ function EditorPageBody({
             >
               <div className="mb-5 flex items-center justify-between">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-[.16em] text-[#ac5145]">Texture Lab</p>
-                  <h2 className="mt-1 text-lg font-semibold text-[#292a27]">纹理实验室</h2>
+                  <p className="text-xs font-semibold uppercase tracking-[.16em] text-[var(--coral-text)]">Texture Lab</p>
+                  <h2 className="mt-1 text-lg font-semibold text-[var(--ink)]">纹理实验室</h2>
                 </div>
                 {/* 更换照片两步确认（§5.7.1）：无可丢弃编辑时直接更换。 */}
                 <button
@@ -1691,8 +1691,8 @@ function EditorPageBody({
                   }}
                   className={`max-w-[240px] truncate rounded-xl px-3 py-2 text-xs transition ${
                     changePhotoArmed
-                      ? "bg-[#a34b3f] font-medium text-white shadow-[var(--neu-out-sm)]"
-                      : "border border-pink-100 bg-[var(--surface)] text-[#6f7066] hover:border-pink-200 hover:text-[#ac5145]"
+                      ? "bg-[var(--coral-text)] font-medium text-[var(--button-text)] shadow-[var(--neu-out-sm)]"
+                      : "border border-pink-100 bg-[var(--surface)] text-[var(--muted)] hover:border-pink-200 hover:text-[var(--coral-text)]"
                   }`}
                 >
                   {changePhotoArmed
@@ -1750,20 +1750,20 @@ function EditorPageBody({
                   />
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs text-[#6f7066]">当前选择</p>
-                  <p className="truncate text-sm font-medium text-[#292a27]">{currentSelectionLabel}</p>
+                  <p className="text-xs text-[var(--muted)]">当前选择</p>
+                  <p className="truncate text-sm font-medium text-[var(--ink)]">{currentSelectionLabel}</p>
                 </div>
                 <button
                   onClick={handleClearSelection}
                   disabled={!pinnedTextureKey && !activeSetId}
-                  className="flex min-h-[44px] shrink-0 items-center text-xs font-medium text-[#ac5145] transition-[color,opacity] hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="flex min-h-[44px] shrink-0 items-center text-xs font-medium text-[var(--coral-text)] transition-[color,opacity] hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   清除选择
                 </button>
               </div>
 
               {detectionSummary && (
-                <div className="mb-4 space-y-2 rounded-2xl border border-pink-100/70 bg-pink-50/50 p-3 text-xs text-[#67685f]">
+                <div className="mb-4 space-y-2 rounded-2xl border border-pink-100/70 bg-pink-50/50 p-3 text-xs text-[var(--muted)]">
                   <div className="flex flex-wrap gap-1.5">
                     <span className="whitespace-nowrap rounded-full bg-[var(--surface)] px-2 py-1 shadow-sm">
                       {detectionSummary.assistedByHandGeometry
@@ -1815,7 +1815,7 @@ function EditorPageBody({
                     onClick={() => void runCloudDetect()}
                     disabled={detecting || cloudRunning}
                     title={cloudRunning ? "云端识别中，完成后更新甲面框" : "按当前照片重新识别"}
-                    className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-pink-100 bg-pink-50/65 px-3.5 text-xs font-medium text-[#a34b3f] transition-all duration-200 ease-out hover:bg-[var(--surface)] hover:shadow-[var(--neu-out-sm)] active:scale-[.96] disabled:cursor-wait disabled:opacity-60 disabled:shadow-none"
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-pink-100 bg-pink-50/65 px-3.5 text-xs font-medium text-[var(--coral-text)] transition-all duration-200 ease-out hover:bg-[var(--surface)] hover:shadow-[var(--neu-out-sm)] active:scale-[.96] disabled:cursor-wait disabled:opacity-60 disabled:shadow-none"
                   >
                     {cloudRunning ? (
                       <>
@@ -1853,7 +1853,7 @@ function EditorPageBody({
                   className="mt-4 rounded-2xl border border-pink-100/70 bg-pink-50/40 p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--coral)]"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-medium text-[#292a27]">微调所选贴合</p>
+                    <p className="text-sm font-medium text-[var(--ink)]">微调所选贴合</p>
                     <button
                       onClick={handleDeletePlacement}
                       className="text-xs text-red-600 transition hover:opacity-80"
@@ -1887,14 +1887,14 @@ function EditorPageBody({
                   />
                   <button
                     onClick={() => handleAdjustChange(DEFAULT_PLACEMENT_ADJUST)}
-                    className="mt-3 w-full rounded-xl border border-pink-100 bg-[var(--surface)] px-3 py-2 text-xs text-[#67685f] transition hover:text-[#ac5145]"
+                    className="mt-3 w-full rounded-xl border border-pink-100 bg-[var(--surface)] px-3 py-2 text-xs text-[var(--muted)] transition hover:text-[var(--coral-text)]"
                   >
                     重置微调
                   </button>
                 </div>
               )}
 
-              <p className="mt-5 text-center text-xs leading-5 text-[#67685f]">
+              <p className="mt-5 text-center text-xs leading-5 text-[var(--muted)]">
                 选好套装，点击甲面框贴合；拖动调整位置
               </p>
             </aside>
@@ -1902,7 +1902,7 @@ function EditorPageBody({
         )}
       </AppShell>
       {expandedSetId !== null && (
-        <div aria-hidden className="pointer-events-none fixed inset-0 z-30 bg-[#f7f4ee]/30 backdrop-blur-[6px]" />
+        <div aria-hidden className="pointer-events-none fixed inset-0 z-30 bg-[var(--paper)]/30 backdrop-blur-[6px]" />
       )}
     </>
   );
@@ -1925,7 +1925,7 @@ function AdjustSlider({
 }) {
   return (
     <label className="mt-3 block">
-      <span className="flex items-center justify-between gap-3 text-xs text-[#67685f]">
+      <span className="flex items-center justify-between gap-3 text-xs text-[var(--muted)]">
         <span>{label}</span>
         <span className="shrink-0 tabular-nums">{value}{suffix}</span>
       </span>

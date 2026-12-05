@@ -70,11 +70,29 @@ export function createArCameraSession(video: HTMLVideoElement) {
     });
   }
 
+  function waitForTask<T>(task: Promise<T>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      function finish(action: () => void) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        action();
+      }
+      function onAbort() { finish(() => reject(signal.reason)); }
+      const timer = setTimeout(() => finish(() => reject(new Error(timeoutMessage))), timeoutMs);
+      signal.addEventListener("abort", onAbort, { once: true });
+      task.then(value => finish(() => resolve(value)), error => finish(() => reject(error)));
+      if (signal.aborted) onAbort();
+    });
+  }
+
   function close() {
     if (signal.aborted) return;
     lifetime.abort();
     while (releases.length) release(releases.pop()!);
   }
 
-  return { signal, own, attachStream, waitForVideo, close };
+  return { signal, own, attachStream, waitForVideo, waitForTask, close };
 }

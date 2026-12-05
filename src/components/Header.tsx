@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Icon } from "@/components/Icon";
+import { ThemeControl } from "@/components/ThemeControl";
 import styles from "./Header.module.css";
 
 const navigation = [
@@ -40,6 +41,7 @@ export function Header() {
         </nav>
 
         <div className={styles.actions}>
+          <ThemeControl />
           <Link href="/editor" className={styles.iconButton} aria-label="上传照片试色">
             <Icon name="upload" />
           </Link>

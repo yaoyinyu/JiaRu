@@ -62,7 +62,7 @@ export interface EditorObjectPanelProps {
 }
 
 const ACTION_BUTTON_CLASS =
-  "rounded-xl border border-pink-100 bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[#67685f] shadow-sm transition hover:-translate-y-0.5 hover:text-[#ac5145] active:scale-95";
+  "rounded-xl border border-pink-100 bg-[var(--surface)] px-3 py-2 text-xs font-medium text-[var(--muted)] shadow-sm transition hover:-translate-y-0.5 hover:text-[var(--coral-text)] active:scale-95";
 
 /** 对象列表键盘导航：↑/↓ 在行按钮间移动焦点（Enter 由按钮原生激活）。 */
 function handleListKeyDown(event: ReactKeyboardEvent<HTMLUListElement>) {
@@ -98,19 +98,19 @@ export function EditorObjectPanel({
       aria-label="对象面板"
       className="fixed inset-x-0 bottom-0 z-[45] max-h-[50vh] overflow-y-auto rounded-t-[24px] bg-[var(--surface)] p-4 shadow-[var(--neu-out-lg)] lg:static lg:z-auto lg:max-h-none lg:rounded-[24px] lg:p-5 lg:shadow-[var(--neu-out-md)]"
     >
-      <p className="text-xs font-semibold uppercase tracking-[.16em] text-[#ac5145]">Objects</p>
-      <h2 className="mt-1 text-base font-semibold text-[#292a27]">当前对象</h2>
+      <p className="text-xs font-semibold uppercase tracking-[.16em] text-[var(--coral-text)]">Objects</p>
+      <h2 className="mt-1 text-base font-semibold text-[var(--ink)]">当前对象</h2>
 
       {selection === null ? (
-        <p className="mt-3 rounded-2xl bg-pink-50/50 px-3.5 py-3 text-sm leading-6 text-[#6f7066]">
+        <p className="mt-3 rounded-2xl bg-pink-50/50 px-3.5 py-3 text-sm leading-6 text-[var(--muted)]">
           点击甲面框贴合纹理；选中贴合可替换、微调或删除。
         </p>
       ) : selection.kind === "placement" ? (
         <div className="mt-3">
-          <p className="text-sm text-[#6f7066]">
-            当前对象：<span className="font-semibold text-[#292a27]">{selection.objectLabel}</span>
+          <p className="text-sm text-[var(--muted)]">
+            当前对象：<span className="font-semibold text-[var(--ink)]">{selection.objectLabel}</span>
           </p>
-          <p className="mt-1 text-sm text-[#6f7066]">{selection.statusLine}</p>
+          <p className="mt-1 text-sm text-[var(--muted)]">{selection.statusLine}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" onClick={onReplace} className={ACTION_BUTTON_CLASS}>
               替换为当前纹理
@@ -129,15 +129,15 @@ export function EditorObjectPanel({
         </div>
       ) : (
         <div className="mt-3">
-          <p className="text-sm text-[#6f7066]">
-            当前对象：<span className="font-semibold text-[#292a27]">{selection.objectLabel}</span>
+          <p className="text-sm text-[var(--muted)]">
+            当前对象：<span className="font-semibold text-[var(--ink)]">{selection.objectLabel}</span>
           </p>
-          <p className="mt-1 text-sm text-[#6f7066]">{selection.statusLine}</p>
+          <p className="mt-1 text-sm text-[var(--muted)]">{selection.statusLine}</p>
           <button type="button" onClick={onApplyToFrame} className={`mt-3 ${ACTION_BUTTON_CLASS}`}>
             用当前纹理贴合
           </button>
           <div className="mt-3">
-            <p className="mb-1.5 text-xs text-[#67685f]">甲面框指位</p>
+            <p className="mb-1.5 text-xs text-[var(--muted)]">甲面框指位</p>
             <div className="grid grid-cols-5 gap-1.5 rounded-2xl bg-pink-50/60 p-1.5">
               {FINGER_NAMES.map((name, finger) => {
                 const active = frameFinger === finger;
@@ -149,8 +149,8 @@ export function EditorObjectPanel({
                     aria-pressed={active || undefined}
                     className={`rounded-xl px-1 py-2 text-[11px] transition ${
                       active
-                        ? "bg-[var(--surface)] font-medium text-[#ac5145] shadow-sm"
-                        : "text-[#6f7066] hover:bg-[var(--surface)]"
+                        ? "bg-[var(--surface)] font-medium text-[var(--coral-text)] shadow-sm"
+                        : "text-[var(--muted)] hover:bg-[var(--surface)]"
                     }`}
                   >
                     {name}
@@ -158,7 +158,7 @@ export function EditorObjectPanel({
                 );
               })}
             </div>
-            <p className="mt-1.5 text-xs leading-5 text-[#6f7066]">
+            <p className="mt-1.5 text-xs leading-5 text-[var(--muted)]">
               指位决定套装贴合所用纹理。
             </p>
           </div>
@@ -175,11 +175,11 @@ export function EditorObjectPanel({
       )}
 
       <div className="mt-5">
-        <p className="mb-2 text-xs font-semibold uppercase tracking-[.16em] text-[#ac5145]">
+        <p className="mb-2 text-xs font-semibold uppercase tracking-[.16em] text-[var(--coral-text)]">
           甲面对象列表
         </p>
         {items.length === 0 ? (
-          <p className="text-sm leading-6 text-[#6f7066]">暂无甲面框；上传照片识别或手动添加后可在此逐个选择。</p>
+          <p className="text-sm leading-6 text-[var(--muted)]">暂无甲面框；上传照片识别或手动添加后可在此逐个选择。</p>
         ) : (
           <ul role="list" aria-label="甲面对象列表" onKeyDown={handleListKeyDown} className="space-y-1.5">
             {items.map((item) => {
@@ -192,8 +192,8 @@ export function EditorObjectPanel({
                     aria-current={selected ? "true" : undefined}
                     className={`w-full rounded-xl border px-3 py-2 text-left text-sm transition-[border-color,box-shadow,color] ${
                       selected
-                        ? "border-pink-200 bg-[var(--coral-soft)] text-[#a34b3f] shadow-sm"
-                        : "border-pink-100 bg-[var(--surface)] text-[#67685f] hover:border-pink-200 hover:text-[#ac5145] hover:shadow-sm"
+                        ? "border-pink-200 bg-[var(--coral-soft)] text-[var(--coral-text)] shadow-sm"
+                        : "border-pink-100 bg-[var(--surface)] text-[var(--muted)] hover:border-pink-200 hover:text-[var(--coral-text)] hover:shadow-sm"
                     }`}
                   >
                     <span className="flex items-center justify-between gap-2">
@@ -201,7 +201,7 @@ export function EditorObjectPanel({
                         {item.label}
                         {item.manual ? "（手动框）" : ""}
                       </span>
-                      <span className="text-xs text-[#6f7066]">
+                      <span className="text-xs text-[var(--muted)]">
                         {item.placed ? `已贴合${item.placementLabel ? ` · ${item.placementLabel}` : ""}` : "未贴合"}
                       </span>
                     </span>
@@ -211,7 +211,7 @@ export function EditorObjectPanel({
             })}
           </ul>
         )}
-        <p className="mt-2 text-xs leading-5 text-[#67685f]">
+        <p className="mt-2 text-xs leading-5 text-[var(--muted)]">
           列表内可用 ↑/↓ 移动、Enter 选中或贴合；画布内 Delete 删除、方向键微调、Ctrl+Z 撤销。
         </p>
       </div>

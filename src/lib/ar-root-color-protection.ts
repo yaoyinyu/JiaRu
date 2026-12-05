@@ -293,22 +293,29 @@ export function renderProtectedRootColors(
     }
   }
   const guarded = base.data.slice();
-  const adjacent = (i: number) => [i - 1, i + 1, i - w, i + w];
+  // 一次保留左、右、上、下偏移，避免根带内逐像素分配邻域数组。
+  const neighborOffsets = [-1, 1, -w, w];
   for (let y = from; y < to; y++) {
     const weight = clamp01(Math.min(y + 0.5 - top, bottom - y - 0.5));
     if (weight === 0) continue;
     for (let x = 1; x < w - 1; x++) {
       const i = y * w + x;
       if (!picks[i]) continue;
-      const neighbors = adjacent(i);
-      const boundary = neighbors.some(j => !picks[j]);
-      const second = !boundary && neighbors.some(j => adjacent(j).some(k => !picks[k]));
+      const up = i - w, down = i + w;
+      const boundary = !picks[i - 1] || !picks[i + 1] || !picks[up] || !picks[down];
+      // 首圈已全选中时，第二圈只需检查八个不同位置，中心与重复对角点省略。
+      const second = !boundary && (
+        !picks[i - 2] || !picks[up - 1] || !picks[down - 1] ||
+        !picks[i + 2] || !picks[up + 1] || !picks[down + 1] ||
+        !picks[up - w] || !picks[down + w]
+      );
       const taper = boundary ? 1 / 3 : second ? 2 / 3 : 1;
       const rgbNew = sampler(x, y);
       for (let c = 0; c < 3; c++) {
         const k = 4 * i + c, current = base.data[k];
         let lo = 0, hi = 255;
-        for (const j of neighbors) {
+        for (let n = 0; n < 4; n++) {
+          const j = i + neighborOffsets[n];
           if (picks[j] || base.data[4 * j + 3] !== 255) continue;
           const neighbor = base.data[4 * j + c];
           const distance = Math.abs(current - neighbor);
@@ -341,6 +348,10 @@ export function blendProtectedRootOutputs(
     if (primary.data[i + 3] !== extended.data[i + 3]) {
       throw new Error("protected_root_blend_alpha_mismatch");
     }
+    // 两版只在根带内有颜色差异；其余像素沿用已复制的主输出。
+    if (primary.data[i] === extended.data[i] &&
+        primary.data[i + 1] === extended.data[i + 1] &&
+        primary.data[i + 2] === extended.data[i + 2]) continue;
     for (let c = 0; c < 3; c++) {
       blended[i + c] = Math.round(primary.data[i + c]
         + amount * (extended.data[i + c] - primary.data[i + c]));

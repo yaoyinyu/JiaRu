@@ -35,7 +35,7 @@
   letter-spacing: -.02em;
 }
 .atelier {
-  color: #8b8c81;
+  color: var(--muted);
   font-family: var(--serif);
   font-size: 9px;
   letter-spacing: .16em;
@@ -45,7 +45,7 @@
 .divider {
   width: 1px;
   height: 30px;
-  background: #c9c6ba;
+  background: var(--line-strong);
 }
 .brandCn {
   font-family: var(--serif);
@@ -65,7 +65,7 @@
   padding: 0 18px;
   border-radius: var(--radius-capsule);
   align-items: center;
-  color: #5f6058;
+  color: var(--muted);
   font-size: 13.5px;
   letter-spacing: .04em;
   text-decoration: none;
@@ -90,19 +90,19 @@
   display: inline-flex;
   width: 44px;
   height: 44px;
-  border: 1px solid #e2dfd3;
+  border: 1px solid var(--line-strong);
   border-radius: 50%;
   align-items: center;
   justify-content: center;
   background: var(--surface);
   box-shadow: 0 2px 5px rgba(41, 42, 39, .05);
-  color: #4a4b44;
+  color: var(--ink);
   transition: box-shadow .22s var(--ease-soft), color .22s var(--ease-soft), border-color .22s var(--ease-soft);
 }
 .iconButton svg { width: 17px; height: 17px; }
-.iconButton:hover { box-shadow: var(--neu-out-sm); color: var(--coral-deep); border-color: #d8c9c1; }
+.iconButton:hover { box-shadow: var(--neu-out-sm); color: var(--coral-deep); border-color: var(--coral); }
 .iconButton:active { box-shadow: var(--neu-in-sm); }
-.iconButton[aria-current="page"] { box-shadow: var(--neu-in-sm); color: var(--coral-deep); border-color: #d8c9c1; }
+.iconButton[aria-current="page"] { box-shadow: var(--neu-in-sm); color: var(--coral-deep); border-color: var(--coral); }
 
 @media (max-width: 1099px) {
   .inner { width: min(calc(100% - 44px), 1200px); min-height: 76px; gap: 14px; }

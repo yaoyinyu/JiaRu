@@ -2,7 +2,7 @@
 
 **Web 端美甲试色应用**：浏览器直接打开，上传照片试色、文字描述生成款式、或开启摄像头实时试戴。照片与摄像头帧默认留在本地处理。
 
-[![Next.js](https://img.shields.io/badge/Next.js-16.4.6-black?logo=next.js)](https://nextjs.org) [![React](https://img.shields.io/badge/React-19.2.4-61DAFB?logo=react)](https://react.dev) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript)](https://www.typescriptlang.org) [![Tailwind](https://img.shields.io/badge/Tailwind-4.x-06B6D4?logo=tailwindcss)](https://tailwindcss.com) ![whitepaper](https://img.shields.io/badge/whitepaper-v1.2.515-blue) ![business-model](https://img.shields.io/badge/business%20model-deployed-2ea043) ![completion](https://img.shields.io/badge/completion-PRODUCT%20HOLD-critical)
+[![Next.js](https://img.shields.io/badge/Next.js-16.4.6-black?logo=next.js)](https://nextjs.org) [![React](https://img.shields.io/badge/React-19.2.4-61DAFB?logo=react)](https://react.dev) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript)](https://www.typescriptlang.org) [![Tailwind](https://img.shields.io/badge/Tailwind-4.x-06B6D4?logo=tailwindcss)](https://tailwindcss.com) ![whitepaper](https://img.shields.io/badge/whitepaper-v1.2.665-blue) ![business-model](https://img.shields.io/badge/business%20model-deployed-2ea043) ![completion](https://img.shields.io/badge/completion-PRODUCT%20HOLD-critical)
 
 <p align="center">
   <img src="public/nail-gallery/hero-hand.jpg" width="30%" alt="手部真实素材">
@@ -11,7 +11,7 @@
 </p>
 <p align="center"><sub>仓库内真实素材：手部参考图 · Seedream 灵感图（<code>public/nail-gallery/</code>）</sub></p>
 
-> 当前状态同步至技术白皮书 **v1.2.515（2026-12-02）**；模型质量与下一步以白皮书和当前 Goal 为准。逐轮实验与历史失败见 [`dev-log/`](dev-log/) 和 [`docs/archive/`](docs/archive/)。
+> 当前状态同步至技术白皮书 **v1.2.665（2026-12-05）**；模型质量与下一步以白皮书和当前 Goal 为准。逐轮实验与历史失败见 [`dev-log/`](dev-log/) 和 [`docs/archive/`](docs/archive/)。
 
 ---
 
@@ -60,9 +60,9 @@ flowchart LR
 | 浏览器业务模型 | ✅ **已发布**：`nail-texture-seg-geometry64-browser-aa4-v2`，manifest `deploymentStatus: "deployed"`，经 register/switch 登记 |
 | 推理链 | Stage A 512 letterbox 候选 → Stage B radial-refine（2048 角向 + 4×4 边缘覆盖率，另有可选 RMS 有界半径平滑字段）→ 像素 mask → 五指分配 → 纹理提取（alpha 双线性重采样）；发布对拍绑定 **WASM** 单后端 |
 | 识别入口 | 参考图、编辑器、个性化分析共享浏览器 ONNX 优先链路；甲尖方向优先按指位手部几何取值，无手部几何时退回收尖判据；仅有手部关键点、无遮罩的补位纹理默认跳过，逐指确认后才应用；本机 Python/GPU 服务作降级与显式重试，降级时 UI 明确提示人工确认 |
-| 正式质量现值 | 真值 v5 / 范围 v3（100 图 / 634 甲）；严格五折 **397 / 634**，低于 **539 / 634** 门。自动候选为 **364 / 516**；第136轮侧缘优先加权配对较 pooled 对照净少12甲（新增4、丢16），路线已关闭。侧缘真值辅助上限为398 / 516，但平均 Boundary IoU 增益0.01118低于0.02，甲外透明度增加111,988，未过门、不晋升候选 |
+| 正式质量现值 | 真值 v5 / 范围 v3（100 图 / 634 甲）；严格五折 **397 / 634**，低于 **539 / 634** 门。自动候选保持 **364 / 516**；第136轮侧缘真值辅助上限 398 / 516 未过门、不晋升候选。最新第166次相对坐标配对严格 **0 / 503**、正确补贴仍 0，质量门失败已关闭 |
 | 商用完成门 | ⛔ **PRODUCT HOLD**，completion audit 返回 `ok=true / decision=complete` 前保持 |
-| 模型下一步 | 按当前 Goal 冻结端点与侧缘联合监督配对计划，并做零推理可达性、训练资格、完整分母和预算只读预检；全部通过后启动配对训练，任一门失败即关闭该配方 |
+| 模型下一步 | 第166次配对的独立输入／参数／预算审计与逐甲诊断在途，下一项据实际证据确定；本轮模型预算已用尽（剩余 0），正式发布门保持 PRODUCT HOLD |
 | 工程门 | 安全/图库127项、浏览器27项、隐私网络3项、生产HTTP10项及部署保护18项通过；Windows Nginx回环运行11组/49条业务断言通过。真实短信、公网部署及目标环境容量仍待验；全量原记录1718项中1691过/26失败/1跳过，23项环境失败经定向复验闭合，剩余3项见12月2日日志 |
 | 历史证据重放 | 部分冻结报告依赖的脚本在工作区缺失；重放前需恢复绑定脚本或按批准流程处置，详见12月2日日志 |
 
@@ -87,6 +87,7 @@ flowchart LR
 | 模块 | 入口 | 状态 | 一句话 |
 | --- | --- | :---: | --- |
 | 首页与统一导航 | `/` | ✅ | 桌面顶部 5 项、移动底部 5 项；风格卡直达个性化分析 |
+| 自动深色模式 | 全站／外观设置 | ✅ | 默认跟随设备；桌面顶部、手机「我的」可选浅色／深色／跟随系统，偏好持久保留；图片与导出保持原色 |
 | 上传试色编辑器 | `/editor` | 🚧 | 甲面框 + 纹理套装点选贴合、对象面板、键盘操作、会话草稿、原尺寸本地导出；识别提供「本地 \| 云端」模式 |
 | AI 美甲生图 | `/ai-generate` | ✅ | Agnes Image 2.5 Flash 默认 / 火山方舟 Seedream 5.0 pro·lite 可选，10 风格 × 50 段提示词、参考图图生图、配额与预算熔断（Seedream 浏览器呈现待确认） |
 | 灵感图库 | `/gallery` | 🚧 | 6张本地灵感图、收录五态；双库关联清理、5秒持久撤销、刷新/跨标签恢复及失败重试已接入，8项隔离浏览器回归通过 |
@@ -160,7 +161,7 @@ CI（Windows runner）执行 `npm ci` → 双 typecheck → lint → `test:ci` �
 | `public/nail-textures/`、`public/nail-gallery/` | 5 套 × 5 指纹理、6 张灵感图（运行时必需资产） |
 | `model/` | 训练、数据治理、审核脚本与本地报告（数据、权重、产物不入库） |
 | `scripts/`、`tests/`、`e2e/` | 发布治理与安全检查脚本、单元/契约测试、Playwright业务回归 |
-| `docs/`、`dev-log/` | 白皮书与专项规则、138 篇按天日志（2026-06-21 至今） |
+| `docs/`、`dev-log/` | 白皮书与专项规则、141 篇按天日志（2026-06-21 至今） |
 
 仓库只跟踪可运行代码、测试、配置模板、运行时必需资产与必要说明；模型权重、数据集、审核截图、训练输出及可重建的机器报告留在本机并由 `.gitignore` 隔离。
 
@@ -192,6 +193,8 @@ CI（Windows runner）执行 `npm ci` → 双 typecheck → lint → `test:ci` �
 | 识别与部署 | `NEXT_PUBLIC_NAIL_TEXTURE_MODEL_MANIFEST_URL` | manifest 路径（有默认值） |
 | AR 渲染 | `NEXT_PUBLIC_AR_ROOT_COLOR_PROTECTION` | 甲根颜色保护回退开关；默认启用，设为 `off` 恢复现行采样，变更后需重新构建 |
 | | `NEXT_PUBLIC_AR_WORKER_CANDIDATE`、`AR_WORKER_MODEL_FILE` | AR Worker 隔离构建预览（设为 `1` 时产物切到 `.next-ar-worker`，build 与 start 需同一设置）；离线构建可指定官方 hand_landmarker 模型文件路径，预构建复核 SHA-256 |
+| | `NEXT_PUBLIC_AR_GPU_OUTPUT_BATCH` | 默认关闭；设为 `1` 并配合 Worker 候选构建，单手使用 GPU 末端输出批处理，双手沿原路径；当前性能与待验项见 [AR性能状态](docs/ar-render-performance-status.md) |
+| | `NEXT_PUBLIC_AR_MATERIAL_BURST` | 默认关闭；设为 `1` 并配合 Worker 候选，最多保留10个逐指最新材质描述，上一任务回包后连续提交；实际 Worker 任务保持一个在途，CPU回退每帧一指；验收进度见 [AR性能状态](docs/ar-render-performance-status.md) |
 | | `VLM_MATTE_URL` / `VLM_MATTE_TOKEN`、`ARK_VISION_MODEL`、`NAIL_CLOUD_MATTE_*`、`NAIL_CANDIDATE_*` | 本机精细抠图、云端识别与本机候选试用，均为可选辅助通道 |
 
 ```powershell
@@ -206,19 +209,21 @@ copy .env.local.example .env.local
 
 | 文档 | 说明 |
 | --- | --- |
-| [技术白皮书](docs/technical-whitepaper.md) | 唯一集成入口：功能状态、接口契约、生效合同、已知限制（现行 v1.2.515） |
+| [技术白皮书](docs/technical-whitepaper.md) | 唯一集成入口：功能状态、接口契约、生效合同、已知限制，现行版本见文档头部 |
 | [安全部署与验收](docs/security-deployment.md) | 固定HTTPS入口、短信与隔离联调、配置检查、部署迁移及回退验收 |
 | [正式纹理模型 Goal](docs/nail-texture-current-goal.md) | 目标、核心要求、当前状态、下一步；每轮只保留一项活动里程碑 |
 | [素材审核与标注 Goal](docs/nail-texture-annotation-goal.md) | 独立会话负责的真实素材审核与标注目标 |
 | [本机业务候选说明](docs/nail-texture-business-candidate.md) | Python/GPU 候选通道与降级对照 |
 | [边缘精修评审](docs/nail-texture-edge-refinement-review.md) | 4×4 覆盖率抗锯齿的对照、重放与产品接入结论 |
-| [AR 渲染性能现状](docs/ar-render-performance-status.md) | 真机测量方法、当前帧率数据、已处理开销与遗留项；性能口径以白皮书 §4.5 为准 |
+| [AR 渲染性能现状](docs/ar-render-performance-status.md) | 性能目标、现行路径、分构建证据与下一步；逐轮实验见文内归档入口，性能口径以白皮书 §4.5 为准 |
 | [AR 手势验收集](docs/ar-gesture-acceptance-set-v1.md) | M0 冻结的八类手势验收清单与真机视频协议，角色隔离、不回流训练；物理验收待采集 |
+| [AR 复杂手势修复方案](docs/ar-gesture-repair-plan.md) / [问题分析](docs/ar-gesture-recognition-analysis.md) | 屈指、抓握、比耶、双手等场景的实施顺序、验收门与当前进度；真实质量与剩余能力继续实施 |
 | [本机推理实施规范](docs/nail-texture-local-inference-implementation-spec.md) / [进度](docs/nail-texture-local-inference-implementation-progress.md) | 运行时、数值门、端侧合同与逐阶段执行记录 |
 | [项目协作规则](AGENTS.md) + `docs/agent-rules/` | 任务读取矩阵、持续授权、文档生命周期与专项执行细则 |
 | [UI 设计规范](docs/ui-design-spec.md) / [开发规范](docs/coding-standards.md) / [技术架构](docs/technical-architecture.md) | 设计令牌、代码约定与架构选型 |
-| `docs/archive/` | 实验历史、历史变更、数据集契约史、[原生精度复验历史](docs/archive/whitepaper-native-precision-history.md) 八份归档，只增不改写 |
-| [`dev-log/`](dev-log/) | 138 篇按天日志；白皮书实质变更以「白皮书 v1.2.x」标记并入当日日志 |
+| [深色模式设计](docs/dark-mode-design.md) | 双主题视觉、自动适配、手动入口、保真与验收范围 |
+| `docs/archive/` | 实验历史、历史变更、数据集契约史、[原生精度复验历史](docs/archive/whitepaper-native-precision-history.md) 九份归档，只增不改写 |
+| [`dev-log/`](dev-log/) | 141 篇按天日志；白皮书实质变更以「白皮书 v1.2.x」标记并入当日日志 |
 
 全仓检索默认排除 `docs/archive/`；当前事实查白皮书与 Goal，历史证据按归档头部编号指向查找。
 

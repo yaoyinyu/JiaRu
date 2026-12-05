@@ -199,7 +199,7 @@ export default function DeviceBenchmarkPage() {
               type="button"
               disabled={!file || running}
               onClick={() => void runBenchmark()}
-              className="rounded-full bg-[#ac5145] px-5 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-full bg-[var(--coral)] px-5 py-2 text-sm font-semibold text-[var(--button-text)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {running ? "采集中…" : "开始真机基准"}
             </button>
@@ -219,10 +219,10 @@ export default function DeviceBenchmarkPage() {
           </div>
           {session && (
             <dl className="mt-5 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-              <div><dt className="text-slate-400">正式样本</dt><dd className="font-semibold text-slate-800">{progress}/20</dd></div>
-              <div><dt className="text-slate-400">后端</dt><dd className="font-semibold text-slate-800">{session.backend ?? "混合"}</dd></div>
-              <div><dt className="text-slate-400">模型</dt><dd className="truncate font-semibold text-slate-800">{session.modelVersion ?? "混合"}</dd></div>
-              <div><dt className="text-slate-400">输入尺寸</dt><dd className="font-semibold text-slate-800">{session.inputSize ?? "混合"}</dd></div>
+              <div><dt className="text-slate-400">正式样本</dt><dd className="font-semibold text-[var(--ink)]">{progress}/20</dd></div>
+              <div><dt className="text-slate-400">后端</dt><dd className="font-semibold text-[var(--ink)]">{session.backend ?? "混合"}</dd></div>
+              <div><dt className="text-slate-400">模型</dt><dd className="truncate font-semibold text-[var(--ink)]">{session.modelVersion ?? "混合"}</dd></div>
+              <div><dt className="text-slate-400">输入尺寸</dt><dd className="font-semibold text-[var(--ink)]">{session.inputSize ?? "混合"}</dd></div>
             </dl>
           )}
         </section>

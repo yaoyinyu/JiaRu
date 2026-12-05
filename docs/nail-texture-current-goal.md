@@ -1,7 +1,7 @@
 # 甲如美甲纹理正式模型目标
 
-更新日期：2026-12-02
-活动：冻结端点与侧缘联合监督计划并完成零推理可达性预检
+更新日期：2026-12-05
+活动：第166次相对坐标配对质量门失败；独立审计与零模型诊断在途
 发布门：PRODUCT HOLD
 
 ## 目标
@@ -12,7 +12,7 @@
 
 - 分别验证原图 mask、提取后透明纹理和相机试戴。检查甲根、两侧、甲尖的贴边和皮肤溢出，检查透明边缘的锯齿与花纹损失，再检查试戴的逐指尺寸、方向和侧转。正式开发质量沿用2原图像素口径及原严格联合条件（mask IoU≥0.75、Boundary IoU≥0.75、Boundary F1≥0.90），固定634甲至少539通过，平均Boundary IoU增益≥0.02、原通过零丢失、单甲最大回退≤0.02。覆盖率抗锯齿与试戴渲染分别验收。
 - 模型找不到甲面、甲缘不可确认或只有 MediaPipe、颜色、矩形等辅助定位时，产品必须提示人工确认，不能算正式识别成功；不得把裁边、遮挡、严重失焦甲面强行计入可自动抠图队列，也不得因模型漏检移出已锁定真值分母。
-- 训练素材虽已获商业使用授权，仍须逐图核对完整甲面、完整 mask、多边形合法性、同图零交叠、来源组与数据角色。已消费 val/test/holdout 及派生物不回训。按2026-10-12用户明确指示，正常开发训练保留原图角标，暂缓角标处理及消融；仅闭合清晰度、完整真值及保护角色并排除来源关系未决整组的清单可用于本开发训练，不自动获得正式来源独立或发布资格。角标变体及新模型捷径消融仍须在正式发布前闭合，旧失败与隔离不改写。
+- 训练素材虽已获商业使用授权，仍须逐图核对完整甲面、完整 mask、多边形合法性、同图零交叠、来源组与数据角色。已消费 val/test/holdout 及派生物不回训。按2026-10-12用户明确指示，正常开发训练保留原图角标，暂缓角标处理及消融；按2026-12-03用户授权，仅存素材包图片、缺拍摄出处可用于开发训练，须闭合清晰度、完整真值及保护角色核查，已确认与受保护样本同源的组仍隔离，不自动获得正式来源独立或发布资格。角标变体及新模型捷径消融仍须在正式发布前闭合，旧失败与隔离不改写。
 - 开发按预注册、可证伪合同执行，先核验真值、角色和可达性，再消费训练/推理预算；事前写明假设、完整分母、产物、预算与继续/停止条件。开发评估用途必须冻结，不把既有train改成未见评估，不消费正式校准/发布留出用于试错；参与选择的开发证据不再冒充未见发布证据。达到预算或假设被证伪即结项，另有新依据才开新分支，不重启已消费预算。
 - 正式阈值只用新来源隔离 val≥30 校准一次；锁定同一 releaseIdentity 后使用新来源隔离正样本发布留出≥100，要求实例召回≥0.90、完整 mask 比例≥0.85、漏甲图率≤0.10、加权杂散率≤0.02；另有新困难负样本≥100及原图、裁右下12%、模糊右下角三变体零误检门。
 - 运行时修复沿用原两头绝对1e-4、解码零像素差及presence决策门，不修改权重、mask或原严格参考来过门。同时验证实际部署尺寸、下载/初始化、端到端P95、完整流程峰值内存与重复运行稳定性，按实施规范§13及设备合同验收；数值通过不能代替边界质量或端侧可用性。
@@ -20,13 +20,13 @@
 
 ## 当前状态
 
-- **发布与审计**：浏览器业务模型为 `nail-texture-seg-geometry64-browser-aa4-v2`，生产 manifest 为 `deployed`、WASM 单后端。2026-11-30 重跑 completion audit v3，18门通过6项，`releaseIdentity=null`、`decision=hold`。见[最新发布审计](../model/reports/nail-texture-release-audit-20261130-v1.json)。
-- **真值与开发质量**：现行真值 v5/范围 v3 为100名义图、634甲；严格五折397/634，低于539门。自动候选仍为364/516。第136轮侧缘优先加权配对训练已完成：加权臂较 pooled 对照新增4甲、丢16甲，净少12甲（双侧配对 p=0.0118179），该加权路线已关闭。第136轮逐像素重建覆盖516枚稳定甲身份、1548条分区记录，独立复验逐字节一致。侧缘8px真值辅助上限对照为398/516（较基线净增34），但平均 Boundary IoU 增益0.01118且甲外透明度增加111,988单位，质量门未通过，不晋升为模型候选。见[范围核验](../model/reports/native-roster-634-gap-20261130-v1/receipt.json)、[当前候选](../model/reports/native-ends-displacement-cap-20261130-v1/replay.json)、[第136轮配对评估](../model/reports/native-ends-side-priority-score-20261202-v5/report.json)、[逐像素重建](../model/reports/native-ends-priority-unproposed-pixels-20261202-v13/report.json)及[侧缘上限评估](../model/reports/native-ends-side-priority-oracle-20261202-v2/report.json)。
-- **浏览器上传链**：100张开发图的634甲均一一匹配，原图2px严格0/634、平均Boundary IoU 0.316；同ROI迁移冻结五折侧缘轮廓为397/634并保留原通过248甲。519枚非首折开发甲中，提取前90.75%的缺失透明度仍落在二值遮罩外，已核方向的18甲甲根为91.38%、甲尖为90.78%。见[全量上传](../model/reports/ar-dual-resolution-development-v2/quality-replay.json)、[迁移对照](../model/reports/ar-browser-contour-transfer-v3/replay.json)及[原图像素归因](../model/reports/ar-upload-mask-alpha-attribution-v1/replay.json)。
-- **产品纹理能力**：按画面倍率调整的1–2px甲根颜色保护和放大纹理侧缘保护已接入。165.jpg在软件WebGL可用时4枚模型纹理甲尖方向及指位均正确；确认补位功能后，两次独立上传复现默认应用4枚、单独勾选后应用5枚，均可撤销。无可用WebGL的既有对照仍有4枚反向并进入方向复核。见[甲根颜色重放](../model/reports/ar-root-quality-first-v7/replay.json)、[侧缘保护](../model/reports/ar-alpha-edge-change-v6/replay.json)、[逐甲方向对照](../model/reports/ar-reference-direction-graphics-20261128-v2/comparison-replay.json)及[补位应用重放](../model/reports/ar-reference-geometry-confirmation-20261128-v1/replay.json)。
-- **真实输入与来源**：20图115甲的人工局部修边盲测包已冻结，尚无操作者提交记录（0/115）。卖家素材的直接图对队列已结项；9张来源候选仍待外部拍摄/父组凭证，当前0张完成来源核验或获训练资格。独立校准及全新正负发布留出尚待建立。见[盲测包状态](../model/reports/contour-local-gesture-blind-v2/bundle.json)、[九张候选来源核验](../model/reports/seller-lead-parent-recall-v2/nine-candidate-provenance-v1.json)及[来源队列结项](../model/reports/seller-lead-parent-recall-v2/whole-original-source-closeout-v1.json)。
-- **运行时与AR验收**：生产纹理识别使用WASM。遮罩约束的局部补画在166.jpg、167.jpg各第4枚诊断中减少约70和51个百分点甲根漏贴。锁定参数后，另7张同来源开发图、30甲全部未触发，两档RGBA均与基线相同；未取得新增补画正例，候选维持试验状态。真机、Beta及同身份回滚证据待补。见[局部补画诊断](../model/reports/ar-root-proximal-fill-20261128-v1/replay.json)和[开发图重放](../model/reports/ar-root-fill-independent-20261128-v2/replay-v3.json)。
+- **正式质量与发布**：生产仍为 `nail-texture-seg-geometry64-browser-aa4-v2`、WASM；最新正式审计6/18门、releaseIdentity=null、decision=hold。固定634甲严格397通过、目标539，差142甲。[发布审计](../model/reports/nail-texture-release-audit-20261130-v1.json)、[634甲范围](../model/reports/native-roster-634-gap-20261130-v1/receipt.json)。
+- **冻结训练成员与目标**：78图503甲快照v2、504固定候选，全部development_train/trainingAllowed=true；保护身份/来源冲突0，536争议记录排除。[成员清单](../model/reports/pack-development-inputs-20261203-v2/manifest.json) SHA-256 `a83127dfc641a731f6e0266da188eacf55a2a29c0afa9c8acccda0653ae5ba51`。原JSON目标已恢复，旧TXT整数截断造成503甲各有1像素偏移；新缓存重新构造严格496、零误差425，ROI外真值与同图交叠0。[目标审计](../model/reports/pack-v2-truth-raster-provenance-20261204-v1/report.json) SHA-256 `3602246e3c7479a9b2720ac2621e45f8301b7d4e70897f051023afb8714ecc46`；[新缓存](../model/reports/pack-v2-canonical-truth-cache-20261204-v1/report.json) SHA-256 `04b28026d4a43d7225cfcde4a3873b70531817b8e4f5cafaf309b5726429b9f0`，run/verify `ok=true, identical=true`。来源独立与新留出另验，旧角色及全部消费保留。
+- **单图最好结果**：150f在1/86.jpg五甲遮罩及完整透明纹理严格5/5、平均Boundary IoU 0.98395070；漏alpha 0.36349369%、甲外alpha 0.00903416%，四参照逐甲五区零回退，148/149起点遮罩保护通过。[完整纹理](../model/reports/business86-safe-interval-150f-native-alpha-quality-20261204-v3/report.json) SHA-256 `d2610974585b236a5c8978c4cc35f159183970661f11af737a0190acedfd3b01`，范围为单张开发训练图。
+- **最新训练结果**：第166次同架构零u/v与真实u/v配对已完整训练和评分并按质量门失败关闭。处理/对照平均Boundary IoU为0.11554209/0.11147789，严格均0/503；逐甲339改善/158回退/6持平，均差+0.00406420、双侧p=9.38e-19。处理正确补贴0、漏贴408,703、外溢2,067,919、最大单甲回退0.04415944，空候选仍10,351像素。[完整质量](../model/reports/native-2d-uv166-20261205-v1/quality.json) SHA-256 `a32c582f52ce95451fe6a4ce9301329224a6f50ac9cbb70906ff47c79a239075`；train/score/verify实际exit0，评分重放字节一致，独立审计在途。
+- **二维供料与位置提示**：原图RGB＋同候选粗mask缓存保持78图、504候选、503完整真值及最大1041²输入，run/只读重放通过。[供料报告](../model/reports/native-2d-roi-preparation-20261205-v1/report.json) SHA-256 `9b1f28855bef2788f4aa80e91579d3427ed1b51edab1a04470ff45c3bf7c098a`。7×7局部输入的已测同图同位置冲突有84,232像素必错下界；加入候选重心相对u/v后，该已测冲突余量为0，完整1594候选对/539重叠区域及原记录重建通过。[位置提示](../model/reports/native-2d-conditioning-coordinates-20261205-v1/report.json) SHA-256 `74002a17b6b853d7c3787daca0785553fd1d934912e60b12ea6fd4602a7d4705`，本轮只读verify `ok=true, identical=true`；跨位置、可学习性及完整质量仍待验。
+- **次数与预算**：完成调整165次，已结项确认167,457更新，历史最多1次未确认保留。[165账本](../model/reports/model-adjustments-165-native-spatial-20261205-v1/report.json)。第166次已完成8064更新/1008末评，本次总消费13,121前向、10,081反向、8064更新、原图解码0，剩余模型预算0，累计已确认175,521更新（含待独立结项的166）；[训练终态](../model/reports/native-2d-uv166-20261205-v1/terminal-training.json)。完整独立审计通过后追加一次，当前无本次训练进程。正式634甲及发布门保持。
 
 ## 下一步计划
 
-冻结新的端点与侧缘联合监督配对计划，绑定第136轮当前状态、现有冻结训练快照和独立输出目录；只读预检须先给出零推理可达上限与余量，并核对完整逐甲分母、训练资格、受保护角色和预算。配对臂采用 pooled 对照与 joint arm，保持初始化、顺序和步数一致，硬门包括甲根/甲尖甲外透明度及原通过零丢失。只有全部预检通过才启动配对训练；可达性不足或任一资格、分母、预算合同失败即关闭该配方并保留失败与已消费预算。自动候选364/516继续作为比较基准。
+接回已启动的第166次独立审计和零模型逐甲诊断，核对完整输入、权重、评分及全部已消费预算；复核一致后追加第166次实际调整。若重建失配，保留原报告与消费，另版修复只读重建；一致后依据四类错误压力、逐甲关联和固定权重证据选择唯一下一项有界小试，通过静态与数值准入再训练，当前配方不扩训、不重启。

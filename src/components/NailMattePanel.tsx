@@ -102,7 +102,7 @@ export default function NailMattePanel({
         aria-expanded={expanded}
         className="flex w-full items-center justify-between gap-2 text-left"
       >
-        <span className="text-sm font-medium text-slate-900">精细抠图（本机）</span>
+        <span className="text-sm font-medium text-[var(--ink)]">精细抠图（本机）</span>
         <span className="text-xs text-slate-500">
           {running ? "处理中" : expanded ? "收起" : "展开"}
         </span>
@@ -122,7 +122,7 @@ export default function NailMattePanel({
                   type="button"
                   disabled={actionDisabled}
                   onClick={() => { acceptNotice(); runAction(); }}
-                  className="min-h-11 rounded-full bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-600"
+                  className="min-h-11 rounded-full bg-emerald-500 px-3 py-1.5 text-xs font-medium text-[var(--button-text)] hover:bg-emerald-600"
                 >
                   同意并识别
                 </button>
@@ -176,7 +176,7 @@ export default function NailMattePanel({
               type="button"
               onClick={requestAction}
               disabled={actionDisabled}
-              className="min-h-11 w-full rounded-full bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-11 w-full rounded-full bg-[var(--ink)] px-3 py-2 text-sm font-medium text-[var(--paper)] hover:bg-[var(--muted)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {recognize ? (status === "done" ? "重新识别甲面" : "识别甲面") : `精细处理 ${candidateCount} 个甲面`}
             </button>
@@ -198,7 +198,7 @@ export default function NailMattePanel({
           )}
 
           {status === "error" && message && (
-            <div role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            <div role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-[var(--danger-text)]">
               {message}
             </div>
           )}

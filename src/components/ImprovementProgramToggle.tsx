@@ -54,20 +54,20 @@ export function ImprovementProgramToggle() {
     <div className="rounded-[26px] border border-pink-100/70 bg-[var(--surface)] p-6 shadow-[var(--neu-out-md)] ">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--coral-soft)] text-[#a34b3f] shadow-[inset_0_1px_0_rgba(255,255,255,.8)]">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--coral-soft)] text-[var(--coral-text)] shadow-[var(--icon-inset-shadow)]">
             <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
               <circle cx="12" cy="12" r="3" />
             </svg>
           </span>
           <div>
-            <h2 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-lg font-semibold text-[#292a27]">
+            <h2 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-lg font-semibold text-[var(--ink)]">
               用户改进计划
               {/* 两态徽标同格叠加并常驻 DOM：容器宽度按较宽一侧预留，避免窄屏下换行行数随状态变化导致标题高度突变 */}
               <span className="grid">
                 <span
                   aria-hidden={!enabled}
-                  className={`col-start-1 row-start-1 rounded-full border border-pink-200/60 bg-pink-50/80 px-2.5 py-0.5 text-[12px] font-semibold tracking-wide text-[#a34b3f] transition-opacity duration-300 motion-reduce:transition-none ${
+                  className={`col-start-1 row-start-1 rounded-full border border-pink-200/60 bg-pink-50/80 px-2.5 py-0.5 text-[12px] font-semibold tracking-wide text-[var(--coral-text)] transition-opacity duration-300 motion-reduce:transition-none ${
                     enabled ? "opacity-100" : "invisible opacity-0"
                   }`}
                 >
@@ -75,7 +75,7 @@ export function ImprovementProgramToggle() {
                 </span>
                 <span
                   aria-hidden={enabled}
-                  className={`col-start-1 row-start-1 rounded-full border border-pink-200/60 bg-pink-50/80 px-2.5 py-0.5 text-[12px] font-semibold tracking-wide text-[#a34b3f] transition-opacity duration-300 motion-reduce:transition-none ${
+                  className={`col-start-1 row-start-1 rounded-full border border-pink-200/60 bg-pink-50/80 px-2.5 py-0.5 text-[12px] font-semibold tracking-wide text-[var(--coral-text)] transition-opacity duration-300 motion-reduce:transition-none ${
                     enabled ? "invisible opacity-0" : "opacity-100"
                   }`}
                 >
@@ -92,7 +92,7 @@ export function ImprovementProgramToggle() {
                 }`}
               >
                 <div className="overflow-hidden">
-                  <p className="text-xs leading-5 text-[#67685f]">
+                  <p className="text-xs leading-5 text-[var(--muted)]">
                     开启时，手部照片等数据可能被上传，用于改进识别与生成效果。你随时可以关闭。
                   </p>
                 </div>
@@ -104,7 +104,7 @@ export function ImprovementProgramToggle() {
                 }`}
               >
                 <div className="overflow-hidden">
-                  <p className="text-xs leading-5 text-[#67685f]">
+                  <p className="text-xs leading-5 text-[var(--muted)]">
                     已关闭：停止为产品改进收集数据。你主动使用 AI 生图或云端识别时，仍会按功能提示发送必要内容。
                   </p>
                 </div>

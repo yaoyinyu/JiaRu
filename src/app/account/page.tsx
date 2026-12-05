@@ -7,6 +7,7 @@ import { AppShell } from "@/components/AppShell";
 import { AuthResponseError, readAuthResponse } from "@/lib/auth/client-response";
 import { NeuToggle } from "@/components/NeuToggle";
 import { ProfileEditor, ProfileSkeleton } from "@/components/ProfileEditor";
+import { ThemeSettings } from "@/components/ThemeSettings";
 import type { ProfileUser } from "@/lib/profile/profile";
 
 type MeResponse = {
@@ -252,19 +253,20 @@ export default function AccountPage() {
 
   const cardCls =
     "rounded-3xl border border-pink-100 bg-[var(--surface)] p-6 shadow-[var(--neu-out-md)]";
-  const metaValue = "font-medium text-[#292a27] break-all";
+  const metaValue = "font-medium text-[var(--ink)] break-all";
 
   if (loadState === "loading") {
     return (
       <AppShell eyebrow="会员中心" title="账号中心" description="管理资料、登录方式与本地偏好；云端同步暂未开放。">
         <div className="mx-auto grid w-full max-w-2xl gap-5" aria-busy="true">
           <ProfileSkeleton />
+          <ThemeSettings />
           <section className={`${cardCls} animate-pulse`} aria-hidden>
             <span className="block h-4 w-24 rounded-full bg-pink-100/80" />
             <span className="mt-4 block h-3 w-2/3 rounded-full bg-pink-50" />
             <span className="mt-2 block h-3 w-1/2 rounded-full bg-pink-50" />
           </section>
-          <p className="text-center text-xs text-[#6f7066]">正在读取账号信息…</p>
+          <p className="text-center text-xs text-[var(--muted)]">正在读取账号信息…</p>
         </div>
       </AppShell>
     );
@@ -274,26 +276,27 @@ export default function AccountPage() {
     return (
       <AppShell eyebrow="会员中心" title="账号中心" description="账号信息暂时无法读取">
         <div className={`${cardCls} mx-auto max-w-md text-center`} role="alert">
-          <p className="text-[15px] font-semibold text-[#292a27]">账号信息加载失败</p>
-          <p className="mt-2 text-sm leading-relaxed text-[#67685f]">
+          <p className="text-[15px] font-semibold text-[var(--ink)]">账号信息加载失败</p>
+          <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
             {loadError || "网络不稳定或服务暂时不可用，请稍后重试。"}
           </p>
           <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-center">
             <button
               type="button"
               onClick={() => void retryLoad()}
-              className="rounded-xl bg-[var(--coral)] px-6 py-2.5 text-sm font-semibold text-white shadow-[var(--neu-out-sm)] transition hover:opacity-90"
+              className="rounded-xl bg-[var(--coral)] px-6 py-2.5 text-sm font-semibold text-[var(--button-text)] shadow-[var(--neu-out-sm)] transition hover:opacity-90"
             >
               重新加载
             </button>
             <Link
               href="/"
-              className="rounded-xl border border-pink-200 bg-[var(--surface)] px-6 py-2.5 text-sm font-medium text-[#67685f] transition hover:bg-[var(--surface)]"
+              className="rounded-xl border border-pink-200 bg-[var(--surface)] px-6 py-2.5 text-sm font-medium text-[var(--muted)] transition hover:bg-[var(--surface)]"
             >
               返回首页
             </Link>
           </div>
         </div>
+        <ThemeSettings />
       </AppShell>
     );
   }
@@ -302,15 +305,16 @@ export default function AccountPage() {
     return (
       <AppShell eyebrow="会员中心" title="账号中心" description="管理资料、登录方式与本地偏好；云端同步暂未开放。">
         <div className={`${cardCls} mx-auto max-w-md text-center`}>
-          <p className="mb-4 text-[15px] text-[#67685f]">你还没有登录</p>
+          <p className="mb-4 text-[15px] text-[var(--muted)]">你还没有登录</p>
           <Link
             href="/login"
-            className="inline-block rounded-xl bg-[var(--coral)] px-8 py-3 text-[15px] font-semibold text-white shadow-[var(--neu-out-sm)] transition hover:opacity-90"
+            className="inline-block rounded-xl bg-[var(--coral)] px-8 py-3 text-[15px] font-semibold text-[var(--button-text)] shadow-[var(--neu-out-sm)] transition hover:opacity-90"
           >
             去登录 / 注册
           </Link>
-          <p className="mt-4 text-xs text-[#6f7066]">不登录也能继续使用试色、AI 生图与 AR 试戴</p>
+          <p className="mt-4 text-xs text-[var(--muted)]">不登录也能继续使用试色、AI 生图与 AR 试戴</p>
         </div>
+        <ThemeSettings />
       </AppShell>
     );
   }
@@ -325,7 +329,7 @@ export default function AccountPage() {
       >
         <div className="overflow-hidden">
           {notice && (
-            <p role="status" aria-live="polite" className="rounded-xl border border-pink-100 bg-pink-50/80 px-4 py-2.5 text-sm text-[#ac5145]">
+            <p role="status" aria-live="polite" className="rounded-xl border border-pink-100 bg-pink-50/80 px-4 py-2.5 text-sm text-[var(--coral-text)]">
               {notice}
             </p>
           )}
@@ -333,27 +337,29 @@ export default function AccountPage() {
       </div>
       <div className="mx-auto grid w-full max-w-2xl gap-5">
 
+        <ThemeSettings />
+
         {/* 个人资料：查看 / 编辑（头像、昵称、简介、公开联系方式） */}
         <ProfileEditor user={me.user} onSaved={handleProfileSaved} />
 
         {/* 账号信息（只读） */}
         <section className={cardCls}>
-          <h2 className="mb-4 text-base font-semibold text-[#292a27]">账号信息</h2>
+          <h2 className="mb-4 text-base font-semibold text-[var(--ink)]">账号信息</h2>
           <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <div>
-              <dt className="mb-0.5 text-xs text-[#6f7066]">手机号</dt>
+              <dt className="mb-0.5 text-xs text-[var(--muted)]">手机号</dt>
               <dd className={metaValue}>{me.user.phone ?? "未绑定"}</dd>
             </div>
             <div>
-              <dt className="mb-0.5 text-xs text-[#6f7066]">邮箱</dt>
+              <dt className="mb-0.5 text-xs text-[var(--muted)]">邮箱</dt>
               <dd className={metaValue}>{me.user.email ?? "未绑定"}</dd>
             </div>
             <div>
-              <dt className="mb-0.5 text-xs text-[#6f7066]">注册时间</dt>
+              <dt className="mb-0.5 text-xs text-[var(--muted)]">注册时间</dt>
               <dd className={metaValue}>{new Date(me.user.createdAt).toLocaleDateString("zh-CN")}</dd>
             </div>
             <div>
-              <dt className="mb-0.5 text-xs text-[#6f7066]">账号状态</dt>
+              <dt className="mb-0.5 text-xs text-[var(--muted)]">账号状态</dt>
               <dd className={metaValue}>{me.user.status === "active" ? "正常" : me.user.status}</dd>
             </div>
           </dl>
@@ -362,8 +368,8 @@ export default function AccountPage() {
         {/* 绑定手机号（微信新用户合规补绑，§5.1） */}
         {!me.user.phone && (
           <section className={`${cardCls} border-amber-200`}>
-            <h2 className="mb-1 text-base font-semibold text-[#292a27]">绑定手机号</h2>
-            <p className="mb-4 text-xs leading-relaxed text-[#6f7066]">
+            <h2 className="mb-1 text-base font-semibold text-[var(--ink)]">绑定手机号</h2>
+            <p className="mb-4 text-xs leading-relaxed text-[var(--muted)]">
               绑定后可用手机号登录，也是找回账号的重要凭证（合规要求）。
             </p>
             <div className="space-y-3">
@@ -389,7 +395,7 @@ export default function AccountPage() {
                   type="button"
                   onClick={handleRequestBindCode}
                   disabled={bindCountdown > 0 || binding}
-                  className="shrink-0 rounded-xl border border-pink-200 bg-pink-50 px-4 text-sm font-semibold text-[#ac5145] transition hover:bg-pink-100 disabled:opacity-50"
+                  className="shrink-0 rounded-xl border border-pink-200 bg-pink-50 px-4 text-sm font-semibold text-[var(--coral-text)] transition hover:bg-pink-100 disabled:opacity-50"
                 >
                   {bindCountdown > 0 ? `${bindCountdown}s` : "获取验证码"}
                 </button>
@@ -397,11 +403,11 @@ export default function AccountPage() {
               {bindCaptchaVisible && (
                 <div className="rounded-xl border border-pink-100 bg-pink-50/60 p-3">
                   <div className="mb-2 flex items-center justify-between">
-                    <p className="text-xs font-medium text-[#67685f]">人机验证：请输入图中的字符</p>
+                    <p className="text-xs font-medium text-[var(--muted)]">人机验证：请输入图中的字符</p>
                     <button
                       type="button"
                       onClick={fetchBindCaptcha}
-                      className="text-xs text-[#ac5145] underline-offset-2 hover:underline"
+                      className="text-xs text-[var(--coral-text)] underline-offset-2 hover:underline"
                     >
                       换一张
                     </button>
@@ -429,7 +435,7 @@ export default function AccountPage() {
                 type="button"
                 onClick={handleBindPhone}
                 disabled={binding}
-                className="w-full rounded-xl bg-[var(--coral)] py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+                className="w-full rounded-xl bg-[var(--coral)] py-2.5 text-sm font-semibold text-[var(--button-text)] transition hover:opacity-90 disabled:opacity-50"
               >
                 {binding ? "绑定中…" : "确认绑定"}
               </button>
@@ -439,20 +445,20 @@ export default function AccountPage() {
 
         {/* 登录方式管理（§5.2） */}
         <section className={cardCls}>
-          <h2 className="mb-1 text-base font-semibold text-[#292a27]">登录方式</h2>
-          <p className="mb-4 text-xs leading-relaxed text-[#6f7066]">任一方式均可登录同一账号，至少保留一种</p>
+          <h2 className="mb-1 text-base font-semibold text-[var(--ink)]">登录方式</h2>
+          <p className="mb-4 text-xs leading-relaxed text-[var(--muted)]">任一方式均可登录同一账号，至少保留一种</p>
           <ul className="space-y-2.5">
             {me.identities.map((id) => (
               <li key={id.provider} className="flex items-center justify-between rounded-xl border border-pink-100 bg-[var(--surface)] px-4 py-3">
                 <div>
-                  <p className="text-sm font-semibold text-[#292a27]">{PROVIDER_LABEL[id.provider] ?? id.provider}</p>
-                  <p className="text-xs text-[#6f7066]">{id.identifier}</p>
+                  <p className="text-sm font-semibold text-[var(--ink)]">{PROVIDER_LABEL[id.provider] ?? id.provider}</p>
+                  <p className="text-xs text-[var(--muted)]">{id.identifier}</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleUnbind(id.provider)}
                   disabled={me.identities.length <= 1}
-                  className="rounded-lg border border-pink-200 px-3 py-1.5 text-xs font-medium text-[#ac5145] transition hover:bg-pink-50 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="rounded-lg border border-pink-200 px-3 py-1.5 text-xs font-medium text-[var(--coral-text)] transition hover:bg-pink-50 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   解绑
                 </button>
@@ -465,8 +471,8 @@ export default function AccountPage() {
         <section className={cardCls}>
           <div className="flex items-start justify-between gap-4">
             <div>
-              <h2 className="mb-1 text-base font-semibold text-[#292a27]">用户改进计划</h2>
-              <p className="text-xs leading-relaxed text-[#6f7066]">
+              <h2 className="mb-1 text-base font-semibold text-[var(--ink)]">用户改进计划</h2>
+              <p className="text-xs leading-relaxed text-[var(--muted)]">
                 开启时手部照片等数据可能被用于产品改进；关闭后停止该用途的数据收集。主动使用 AI 生图或云端识别时，仍会按功能提示发送必要内容。
                 此偏好以账号为准，并同步到当前设备。
               </p>

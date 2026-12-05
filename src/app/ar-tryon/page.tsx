@@ -136,7 +136,7 @@ const REVIEW_DIALOG_COPY: Record<
 };
 
 const reviewPrimaryButtonClass =
-  "min-h-11 rounded-xl bg-[var(--coral)] px-6 py-2.5 text-sm font-semibold text-white shadow-[var(--neu-out-sm)] transition hover:opacity-90";
+  "min-h-11 rounded-xl bg-[var(--coral)] px-6 py-2.5 text-sm font-semibold text-[var(--button-text)] shadow-[var(--neu-out-sm)] transition hover:opacity-90";
 
 const reviewSecondaryButtonClass =
   "min-h-11 rounded-xl border border-[var(--coral-soft)] bg-[var(--surface)] px-5 py-2.5 text-sm font-medium text-[var(--muted)] shadow-[var(--neu-out-sm)] transition hover:opacity-90";
@@ -666,10 +666,10 @@ function ArTryonPageBody({
               aria-hidden="true"
               className={`flex h-6 w-6 items-center justify-center rounded-full border text-[11px] ${
                 step.status === "active"
-                  ? "border-transparent bg-[var(--coral)] font-semibold text-white"
+                  ? "border-transparent bg-[var(--coral)] font-semibold text-[var(--button-text)]"
                   : step.status === "done"
                     ? "border-[var(--sage)] bg-transparent font-normal text-[var(--muted)]"
-                    : "border-[var(--line)] bg-transparent font-normal text-gray-400"
+                    : "border-[var(--line)] bg-transparent font-normal text-[var(--muted)]"
               }`}
             >
               {step.status === "done" ? "✓" : index + 1}
@@ -677,8 +677,8 @@ function ArTryonPageBody({
             <span
               className={
                 step.status === "active"
-                  ? "font-medium text-[#292a27]"
-                  : "text-[#6f7066]"
+                  ? "font-medium text-[var(--ink)]"
+                  : "text-[var(--muted)]"
               }
             >
               {step.label}
@@ -698,6 +698,7 @@ function ArTryonPageBody({
             activeFinger={activeFinger}
             showFitGuides={showFitGuides}
             onFitChange={(finger, fit) => setNailFits(current => current.map((value, index) => index === finger ? fit : value))}
+            onCalibrationChange={({ adjustments }) => setNailFits(adjustments)}
             onCameraActiveChange={handleCameraActiveChange}
             startSignal={cameraStartSignal}
             onSuggestUpload={() => {
@@ -709,12 +710,12 @@ function ArTryonPageBody({
         </section>
         <aside className="rounded-[28px] bg-[var(--surface)] p-5 shadow-[var(--neu-out-md)]  xl:sticky xl:top-24">
           <div className="mb-5">
-            <h2 className="text-lg font-semibold text-[#292a27]">试戴设置</h2>
+            <h2 className="text-lg font-semibold text-[var(--ink)]">试戴设置</h2>
           </div>
         <div className="w-full">
           {/* §7.1 Step 1 选择来源：上传参考图 / 上传单纹理 / 开启实时摄像头 */}
           <div className="mb-4 rounded-2xl border border-pink-100 p-3">
-            <div className="mb-2 text-xs font-medium text-[#67685f]">
+            <div className="mb-2 text-xs font-medium text-[var(--muted)]">
               第一步 · 选择来源
             </div>
             <div className="flex flex-wrap gap-2">
@@ -762,8 +763,8 @@ function ArTryonPageBody({
               onClick={() => setMode("color")}
               className={`flex-1 rounded-lg min-h-11 py-1.5 text-xs transition-[transform,background-color,border-color,box-shadow,color] ${
                 mode === "color"
-                  ? "bg-[var(--surface)] text-[#ac5145] font-medium shadow-sm"
-                  : "text-gray-400"
+                  ? "bg-[var(--surface)] text-[var(--coral-text)] font-medium shadow-sm"
+                  : "text-[var(--muted)]"
               }`}
             >
               <span className="inline-flex items-center justify-center gap-1.5"><Icon name="palette" className="h-4 w-4" />纯色</span>
@@ -772,8 +773,8 @@ function ArTryonPageBody({
               onClick={() => setMode("texture")}
               className={`flex-1 rounded-lg min-h-11 py-1.5 text-xs transition-[transform,background-color,border-color,box-shadow,color] ${
                 mode === "texture"
-                  ? "bg-[var(--surface)] text-[#ac5145] font-medium shadow-sm"
-                  : "text-gray-400"
+                  ? "bg-[var(--surface)] text-[var(--coral-text)] font-medium shadow-sm"
+                  : "text-[var(--muted)]"
               }`}
             >
               <span className="inline-flex items-center justify-center gap-1.5"><Icon name="image" className="h-4 w-4" />纹理</span>
@@ -787,7 +788,7 @@ function ArTryonPageBody({
                 <button
                   type="button"
                   onClick={undoLastApply}
-                  className="mt-1 inline-flex min-h-11 items-center gap-1 text-xs text-[#a34b3f] underline"
+                  className="mt-1 inline-flex min-h-11 items-center gap-1 text-xs text-[var(--coral-text)] underline"
                 >
                   <Icon name="undo" className="h-3.5 w-3.5" />
                   撤销本次应用
@@ -797,7 +798,7 @@ function ArTryonPageBody({
           )}
 
           {mode === "texture" && textureProfiles[activeFinger] && (
-            <div className="mb-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl bg-pink-50/60 px-3 py-2 text-[11px] text-gray-500">
+            <div className="mb-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-xl bg-pink-50/60 px-3 py-2 text-[11px] text-[var(--muted)]">
               <span>
                 甲型 {SHAPE_LABELS[textureProfiles[activeFinger]!.shape] ?? textureProfiles[activeFinger]!.shape}
               </span>
@@ -811,7 +812,7 @@ function ArTryonPageBody({
                 <span
                   key={color.hex}
                   title={`${color.hex}（占比 ${Math.round(color.ratio * 100)}%）`}
-                  className="inline-block h-3 w-3 rounded-full border border-gray-200 align-middle"
+                  className="inline-block h-3 w-3 rounded-full border border-[var(--line-strong)] align-middle"
                   style={{ backgroundColor: color.hex }}
                 />
               ))}
@@ -840,33 +841,33 @@ function ArTryonPageBody({
               )}
             </div>
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-medium text-[#67685f]">
+              <span className="text-xs font-medium text-[var(--muted)]">
                 逐指校准 · {FINGER_NAMES[activeFinger]}
               </span>
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => updateActiveNailFit(DEFAULT_NAIL_FIT)}
-                  className="-my-2.5 inline-flex min-h-11 items-center px-1 text-[11px] text-[#ac5145] hover:text-[#ac5145]"
+                  className="-my-2.5 inline-flex min-h-11 items-center px-1 text-[11px] text-[var(--coral-text)] hover:text-[var(--coral-text)]"
                 >
                   重置本指
                 </button>
                 <button
                   type="button"
                   onClick={resetAllNailFits}
-                  className="-my-2.5 inline-flex min-h-11 items-center px-1 text-[11px] text-gray-400 hover:text-gray-600"
+                  className="-my-2.5 inline-flex min-h-11 items-center px-1 text-[11px] text-[var(--muted)] hover:text-[var(--ink)]"
                 >
                   重置全部
                 </button>
               </div>
             </div>
-            <p className="mb-1.5 text-xs leading-5 text-gray-400">
+            <p className="mb-1.5 text-xs leading-5 text-[var(--muted)]">
               开启辅助线后，拖动画面圆点：根部移动、甲尖调长、侧边调宽。也可用下方滑杆微调。
             </p>
-            <p className="mb-2 text-xs font-medium text-[#67685f]">
+            <p className="mb-2 text-xs font-medium text-[var(--muted)]">
               已调整 {adjustedFingerCount}/5 指。
             </p>
-            <label className="grid grid-cols-[42px_1fr_42px] items-center gap-2 text-[11px] text-gray-500">              <span>长度</span>
+            <label className="grid grid-cols-[42px_1fr_42px] items-center gap-2 text-[11px] text-[var(--muted)]">              <span>长度</span>
               <input
                 aria-label={`${FINGER_NAMES[activeFinger]}甲面长度`}
                 type="range"
@@ -877,11 +878,11 @@ function ArTryonPageBody({
                 onChange={(event) => updateActiveNailFit({
                   lengthScale: Number(event.target.value) / 100,
                 })}
-                className="h-11 w-full accent-[#ac5145]"
+                className="h-11 w-full accent-[var(--coral)]"
               />
               <span className="text-right">{Math.round(activeNailFit.lengthScale * 100)}%</span>
             </label>
-            <label className="mt-2 grid grid-cols-[42px_1fr_42px] items-center gap-2 text-[11px] text-gray-500">
+            <label className="mt-2 grid grid-cols-[42px_1fr_42px] items-center gap-2 text-[11px] text-[var(--muted)]">
               <span>宽度</span>
               <input
                 aria-label={`${FINGER_NAMES[activeFinger]}甲面宽度`}
@@ -893,11 +894,11 @@ function ArTryonPageBody({
                 onChange={(event) => updateActiveNailFit({
                   widthScale: Number(event.target.value) / 100,
                 })}
-                className="h-11 w-full accent-[#ac5145]"
+                className="h-11 w-full accent-[var(--coral)]"
               />
               <span className="text-right">{Math.round(activeNailFit.widthScale * 100)}%</span>
             </label>
-            <label className="mt-2 grid grid-cols-[42px_1fr_42px] items-center gap-2 text-[11px] text-gray-500">
+            <label className="mt-2 grid grid-cols-[42px_1fr_42px] items-center gap-2 text-[11px] text-[var(--muted)]">
               <span>甲根</span>
               <input
                 aria-label="甲面位置"
@@ -909,7 +910,7 @@ function ArTryonPageBody({
                 onChange={(event) => updateActiveNailFit({
                   rootOffset: Number(event.target.value) / 100,
                 })}
-                className="h-11 w-full accent-[#ac5145]"
+                className="h-11 w-full accent-[var(--coral)]"
               />
               <span className="text-right">
                 {activeNailFit.rootOffset === 0
@@ -924,7 +925,7 @@ function ArTryonPageBody({
               <input aria-label={`${FINGER_NAMES[activeFinger]}甲面横移`} type="range" min="-40" max="40" step="1"
                 value={Math.round((activeNailFit.sideOffset ?? 0) * 100)}
                 onChange={event => updateActiveNailFit({ sideOffset: Number(event.target.value) / 100 })}
-                className="h-11 w-full accent-[#ac5145]" />
+                className="h-11 w-full accent-[var(--coral)]" />
               <span className="text-right">{Math.round((activeNailFit.sideOffset ?? 0) * 100)}%</span>
             </label>
             <label className="mt-2 grid grid-cols-[42px_1fr_42px] items-center gap-2 text-xs text-[var(--muted)]">
@@ -932,7 +933,7 @@ function ArTryonPageBody({
               <input aria-label={`${FINGER_NAMES[activeFinger]}甲面角度`} type="range" min="-30" max="30" step="1"
                 value={Math.round((activeNailFit.rotationOffset ?? 0) * 180 / Math.PI)}
                 onChange={event => updateActiveNailFit({ rotationOffset: Number(event.target.value) * Math.PI / 180 })}
-                className="h-11 w-full accent-[#ac5145]" />
+                className="h-11 w-full accent-[var(--coral)]" />
               <span className="text-right">{Math.round((activeNailFit.rotationOffset ?? 0) * 180 / Math.PI)}°</span>
             </label>
           </div>
@@ -944,8 +945,8 @@ function ArTryonPageBody({
                 onClick={() => setActiveFinger(index)}
                 className={`relative min-h-11 rounded-full px-3 py-1.5 text-xs transition-[transform,background-color,border-color,box-shadow,color] ${
                   activeFinger === index
-                    ? "bg-[#ac5145] text-white shadow-sm"
-                    : "bg-pink-50 text-gray-400 hover:bg-pink-100"
+                    ? "bg-[var(--coral)] text-[var(--button-text)] shadow-sm"
+                    : "bg-pink-50 text-[var(--muted)] hover:bg-pink-100"
                 }`}
               >
                 {name}
@@ -974,7 +975,7 @@ function ArTryonPageBody({
                   </div>
                 </div>
               ) : (
-                <p className="mb-2 text-xs text-gray-400">
+                <p className="mb-2 text-xs text-[var(--muted)]">
                   {FINGER_NAMES[activeFinger]}暂未设置纹理
                 </p>
               )}
@@ -982,7 +983,7 @@ function ArTryonPageBody({
               {hasAnyTexture && (
                 <button
                   onClick={applyTextureToAll}
-                  className="inline-flex min-h-11 items-center rounded-full bg-pink-50 px-3 text-xs text-[#ac5145] transition-colors hover:bg-pink-100"
+                  className="inline-flex min-h-11 items-center rounded-full bg-pink-50 px-3 text-xs text-[var(--coral-text)] transition-colors hover:bg-pink-100"
                 >
                   应用到全部
                 </button>
@@ -994,13 +995,13 @@ function ArTryonPageBody({
             <>
               <div className="mb-3 flex items-center justify-center gap-3">
                 <div
-                  className="h-8 w-8 rounded-full border-2 border-gray-100 shadow-sm"
+                  className="h-8 w-8 rounded-full border-2 border-[var(--line)] shadow-sm"
                   style={{ backgroundColor: nailColors[activeFinger] }}
                 />
-                <span className="text-xs text-gray-400">{FINGER_NAMES[activeFinger]}颜色</span>
+                <span className="text-xs text-[var(--muted)]">{FINGER_NAMES[activeFinger]}颜色</span>
                 <button
                   onClick={applyToAll}
-                  className="inline-flex min-h-11 items-center px-1 text-xs text-[#ac5145] underline hover:text-[#ac5145]"
+                  className="inline-flex min-h-11 items-center px-1 text-xs text-[var(--coral-text)] underline hover:text-[var(--coral-text)]"
                 >
                   应用到全部
                 </button>
@@ -1018,7 +1019,7 @@ function ArTryonPageBody({
                         : ""
                     } ${
                       item.color === "#FFFFFF" || item.name === "透明"
-                        ? "border-gray-200"
+                        ? "border-[var(--line-strong)]"
                         : "border-transparent"
                     }`}
                     style={{ backgroundColor: item.color }}
@@ -1027,7 +1028,7 @@ function ArTryonPageBody({
               </div>
 
               <div className="mt-3 flex items-center justify-center gap-2">
-                <span className="text-xs text-gray-400">自定义</span>
+                <span className="text-xs text-[var(--muted)]">自定义</span>
                 <input
                   type="color"
                   value={nailColors[activeFinger]}
@@ -1075,11 +1076,11 @@ function ArTryonPageBody({
         )}
 
         <div className="mx-auto mt-5 grid w-full max-w-3xl gap-3 text-center sm:grid-cols-2">
-          <div className="flex items-start justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-xs leading-5 text-[#6f7066]">
+          <div className="flex items-start justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-xs leading-5 text-[var(--muted)]">
             <Icon name="lock" className="mt-0.5 h-4 w-4 flex-none" />
             <span>画面仅内存处理、不录制；改进计划可在隐私页关闭</span>
           </div>
-          <div className="flex items-start justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-xs leading-5 text-[#6f7066]">
+          <div className="flex items-start justify-center gap-1.5 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 text-xs leading-5 text-[var(--muted)]">
             <Icon name="lightbulb" className="mt-0.5 h-4 w-4 flex-none" />
             <span>首次加载约 5–10 秒；请在光线充足处使用。</span>
           </div>
@@ -1156,7 +1157,7 @@ function ArReviewDialog({
     >
       <p
         role="status"
-        className="rounded-xl bg-pink-50 px-3 py-2 text-sm text-[#884338]"
+        className="rounded-xl bg-pink-50 px-3 py-2 text-sm text-[var(--coral-deep)]"
       >
         {formatArReviewSummary({
           recognizedCount: review.summary.recognizedCount - fallbackCount,
@@ -1180,7 +1181,7 @@ function ArReviewDialog({
                 </span>
                 <span>甲根 ↓</span>
               </span>
-              <span className="text-sm text-[#292a27]">
+              <span className="text-sm text-[var(--ink)]">
                 {FINGER_NAMES[assignment.finger] ?? `手指 ${assignment.finger + 1}`}纹理
               </span>
               <span className="ml-auto flex flex-wrap justify-end gap-1.5">
@@ -1209,7 +1210,7 @@ function ArReviewDialog({
           );
         })}
       </ul>
-      {flipError && <p role="alert" className="mt-2 text-sm text-[#ac5145]">{flipError}</p>}
+      {flipError && <p role="alert" className="mt-2 text-sm text-[var(--coral-text)]">{flipError}</p>}
     </AppDialog>
   );
 }

@@ -106,7 +106,7 @@ export interface ArMaterialParams {
 }
 
 export function createArMaterialPainter(sharedGrain?: ImageData) {
-  let workCanvas: OffscreenCanvas | null = null;
+  const workCanvases = new Map<string, OffscreenCanvas>();
   let grain: OffscreenCanvas | null = null;
   let fallbackWarned = false;
   let grainData = sharedGrain;
@@ -147,10 +147,19 @@ export function createArMaterialPainter(sharedGrain?: ImageData) {
     rect: { x: number; y: number; width: number; height: number },
     renderLength: number,
   ): ImageData | null {
-    let canvas = workCanvas;
-    if (!canvas || canvas.width !== width || canvas.height !== height) {
+    const sizeKey = `${width}:${height}`;
+    let canvas = workCanvases.get(sizeKey);
+    if (canvas) {
+      workCanvases.delete(sizeKey);
+    } else {
       canvas = new OffscreenCanvas(width, height);
-      workCanvas = canvas;
+    }
+    workCanvases.set(sizeKey, canvas);
+    // 五指交替重建时复用各自尺寸；淘汰旧尺寸并释放其像素缓冲。
+    if (workCanvases.size > 5) {
+      const oldest = workCanvases.entries().next().value!;
+      workCanvases.delete(oldest[0]);
+      oldest[1].width = oldest[1].height = 1;
     }
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return null;
@@ -198,29 +207,35 @@ export function createArMaterialPainter(sharedGrain?: ImageData) {
     const weight = adaptiveRootProtectionWeight(footprint);
 
     const baseData = lctx.getImageData(0, 0, layerCanvas.width, layerCanvas.height);
-    const directTwo = readRootColorGuardData(
-      resources.guardTwo, layerCanvas.width, layerCanvas.height, rect, renderLength,
-    );
-    if (!directTwo) return false;
     const sampler = createExactAreaSampler(resources.integral, sourceMatrix);
-    const twoData = renderProtectedRootColors(baseData, directTwo, renderLength, sampler);
-
+    // 覆盖足够时只采用 1px 输出，省去最终权重为零的 2px 栅格化和采样。
     let finalData: Uint8ClampedArray;
-    if (weight <= 0) {
-      finalData = twoData;
-    } else {
+    if (weight >= 1) {
       const directOne = readRootColorGuardData(
         resources.guardOne, layerCanvas.width, layerCanvas.height, rect, renderLength,
       );
       if (!directOne) return false;
-      const oneData = renderProtectedRootColors(baseData, directOne, renderLength, sampler);
-      finalData = weight >= 1
-        ? oneData
-        : blendProtectedRootOutputs(
+      finalData = renderProtectedRootColors(baseData, directOne, renderLength, sampler);
+    } else {
+      const directTwo = readRootColorGuardData(
+        resources.guardTwo, layerCanvas.width, layerCanvas.height, rect, renderLength,
+      );
+      if (!directTwo) return false;
+      const twoData = renderProtectedRootColors(baseData, directTwo, renderLength, sampler);
+      if (weight <= 0) {
+        finalData = twoData;
+      } else {
+        const directOne = readRootColorGuardData(
+          resources.guardOne, layerCanvas.width, layerCanvas.height, rect, renderLength,
+        );
+        if (!directOne) return false;
+        const oneData = renderProtectedRootColors(baseData, directOne, renderLength, sampler);
+        finalData = blendProtectedRootOutputs(
           { width: layerCanvas.width, height: layerCanvas.height, data: twoData },
           { width: layerCanvas.width, height: layerCanvas.height, data: oneData },
           weight,
         );
+      }
     }
     const finalImage = lctx.createImageData(layerCanvas.width, layerCanvas.height);
     finalImage.data.set(finalData);

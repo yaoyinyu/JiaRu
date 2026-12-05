@@ -1,8 +1,10 @@
 import { runStageACoarse } from "@/lib/nail-texture-recognition/stage-a-coarse";
 import type {
-  ArSegKeyframeRequest,
+  ArSegWorkerRequest,
   ArSegKeyframeResponse,
 } from "@/lib/nail-texture-recognition/stage-a-coarse";
+import { getNailTextureModelRuntime } from "@/lib/nail-texture-recognition/model-runtime";
+import { copyArSegFrameIdentity, isArSegFrameIdentityValid } from "@/lib/ar-seg-mask";
 
 async function imageBitmapToImageData(imageBitmap: ImageBitmap): Promise<ImageData> {
   const canvas = new OffscreenCanvas(imageBitmap.width, imageBitmap.height);
@@ -12,12 +14,29 @@ async function imageBitmapToImageData(imageBitmap: ImageBitmap): Promise<ImageDa
   return context.getImageData(0, 0, imageBitmap.width, imageBitmap.height);
 }
 
-// M3 常驻粗分割 Worker：只跑 Stage A，关键帧 2–4fps，与主跟踪 Hands 实例隔离。
-self.onmessage = async (event: MessageEvent<ArSegKeyframeRequest>) => {
+// 常驻粗分割 Worker：只跑 Stage A，与主跟踪 Hands 实例隔离，由调用方串行送帧。
+self.onmessage = async (event: MessageEvent<ArSegWorkerRequest>) => {
   const request = event.data;
+  if ("type" in request && request.type === "warmup") {
+    let available = false;
+    let threads = 1;
+    try {
+      if (process.env.NEXT_PUBLIC_AR_SEG_THREADS === "1" && self.crossOriginIsolated) {
+        const ort = await import("onnxruntime-web/wasm");
+        ort.env.wasm.numThreads = Math.min(4, Math.max(1, (self.navigator.hardwareConcurrency || 2) - 1));
+        available = (await getNailTextureModelRuntime()).available;
+        threads = ort.env.wasm.numThreads;
+      } else available = (await getNailTextureModelRuntime()).available;
+    } catch { /* ready reports failure */ }
+    self.postMessage({ type: "ready", available, threads });
+    return;
+  }
+  if (!("imageBitmap" in request)) return;
   try {
     let imageData: ImageData;
     try {
+      if (!isArSegFrameIdentityValid(request) || request.imageBitmap.width !== request.sourceWidth ||
+          request.imageBitmap.height !== request.sourceHeight) throw new Error("ar_seg_source_identity_mismatch");
       imageData = await imageBitmapToImageData(request.imageBitmap);
     } finally {
       request.imageBitmap.close();
@@ -26,21 +45,38 @@ self.onmessage = async (event: MessageEvent<ArSegKeyframeRequest>) => {
       width: imageData.width,
       height: imageData.height,
       data: imageData.data,
+    }, {
+      includeContour: process.env.NEXT_PUBLIC_AR_SEG_CONTOUR === "1",
+      ...(request.captureRaw ? { onOutputs(outputs, input) {
+      const copied = Object.entries(outputs).map(([name, tensor]) => ({
+        name, dims: tensor.dims ?? [], data: Float32Array.from(tensor.data),
+      }));
+      copied.unshift({ name: "input", dims: input.dims, data: input.data.slice() });
+      self.postMessage({ type: "raw", id: request.id, outputs: copied }, { transfer: copied.map(output => output.data.buffer) });
+    } } : {}),
     });
     const response: ArSegKeyframeResponse = {
       id: request.id,
+      ...copyArSegFrameIdentity(request),
       instances: result.instances,
       elapsedMs: result.elapsedMs,
       warnings: result.warnings,
+      available: result.available,
+      timings: result.timings,
     };
     self.postMessage(response);
   } catch (error) {
     const response: ArSegKeyframeResponse = {
       id: request.id,
+      ...copyArSegFrameIdentity(request),
       instances: [],
       elapsedMs: 0,
       warnings: [error instanceof Error ? `ar_seg_worker_error:${error.message}` : "ar_seg_worker_error"],
+      available: false,
     };
     self.postMessage(response);
   }
 };
+
+// 异步模块加载完成后再接收预热，避免首条消息早于监听器安装。
+self.postMessage({ type: "booted" });

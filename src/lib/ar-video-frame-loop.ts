@@ -6,9 +6,12 @@ export interface ArVideoFrame {
   height: number;
 }
 
+/** 返回绘制回调时，队列先提交已等待的下一帧，再同步执行本帧绘制。 */
+export type ArFrameCompletion = void | (() => void);
+
 export function startArVideoFrameLoop(
   video: HTMLVideoElement,
-  processFrame: (frame: ArVideoFrame) => Promise<void>,
+  processFrame: (frame: ArVideoFrame) => Promise<ArFrameCompletion>,
 ): () => void {
   return startFrameQueue(video, frame => frame, processFrame, () => {});
 }
@@ -19,10 +22,12 @@ export interface ArCapturedFrame extends ArVideoFrame {
 
 export function startCapturedArVideoFrameLoop(
   video: HTMLVideoElement,
-  processFrame: (frame: ArCapturedFrame) => Promise<void>,
+  processFrame: (frame: ArCapturedFrame) => Promise<ArFrameCompletion>,
   onCaptureError: (error: unknown) => void,
+  shouldCapture?: () => boolean,
 ): () => void {
   return startFrameQueue(video, frame => {
+    if (shouldCapture?.() === false) return;
     try {
       const image = new VideoFrame(video, { timestamp: Math.round(frame.mediaTime * 1_000_000) });
       return { ...frame, width: image.displayWidth, height: image.displayHeight, image };
@@ -33,24 +38,52 @@ export function startCapturedArVideoFrameLoop(
   }, processFrame, frame => frame.image.close());
 }
 
-function createLatestFrameQueue<T>(processFrame: (frame: T) => Promise<void>, release: (frame: T) => void) {
+function createLatestFrameQueue<T>(processFrame: (frame: T) => Promise<ArFrameCompletion>, release: (frame: T) => void) {
   let stopped = false;
   let pending: T | undefined;
   let busy = false;
 
+  function begin(frame: T) {
+    let work: Promise<ArFrameCompletion>;
+    try { work = processFrame(frame); }
+    catch (error) { work = Promise.reject(error); }
+    return { frame, work };
+  }
+
   async function processPending() {
     busy = true;
+    let current: ReturnType<typeof begin> | undefined;
     try {
-      while (pending !== undefined) {
-        const frame = pending;
-        pending = undefined;
+      while (current || pending !== undefined) {
+        let task = current;
+        current = undefined;
+        if (!task) {
+          const frame = pending as T;
+          pending = undefined;
+          task = begin(frame);
+        }
+        let complete: ArFrameCompletion;
         try {
-          await processFrame(frame);
+          complete = await task.work;
         } finally {
-          release(frame);
+          release(task.frame);
+        }
+        if (!stopped && typeof complete === "function") {
+          if (pending !== undefined) {
+            const next = pending;
+            pending = undefined;
+            current = begin(next);
+          }
+          complete();
         }
       }
     } finally {
+      if (current) {
+        // 绘制回调异常时，仍等已提交任务结束并释放，避免并发请求或泄漏快照。
+        close();
+        try { await current.work; } catch { /* 保留原绘制异常。 */ }
+        finally { release(current.frame); }
+      }
       busy = false;
     }
   }
@@ -77,7 +110,7 @@ function createLatestFrameQueue<T>(processFrame: (frame: T) => Promise<void>, re
 function startFrameQueue<T>(
   video: HTMLVideoElement,
   capture: (frame: ArVideoFrame) => T | undefined,
-  processFrame: (frame: T) => Promise<void>,
+  processFrame: (frame: T) => Promise<ArFrameCompletion>,
   release: (frame: T) => void,
 ): () => void {
   const queue = createLatestFrameQueue(processFrame, release);
@@ -126,7 +159,7 @@ type TrackProcessor = new (options: { track: MediaStreamTrack; maxBufferSize: nu
 
 export function startArTrackFrameLoop(
   track: MediaStreamTrack,
-  processFrame: (frame: ArCapturedFrame) => Promise<void>,
+  processFrame: (frame: ArCapturedFrame) => Promise<ArFrameCompletion>,
   onError: (error: unknown) => void,
 ): (() => void) | undefined {
   const { MediaStreamTrackProcessor } = globalThis as typeof globalThis & {

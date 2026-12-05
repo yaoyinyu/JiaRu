@@ -166,11 +166,11 @@ test("AppDialog 样式：新拟态视觉与 overscroll-behavior: contain", () =>
   const overlay = cssRule(appDialogCss, /^\s*\.overlay\s*\{/m);
   assert.match(overlay, /position: fixed/, "遮罩必须全屏固定");
   assert.match(overlay, /z-index:\s*\d+/, "遮罩必须有明确层级");
-  assert.match(overlay, /rgba\(41,\s*42,\s*39/, "遮罩必须用墨色半透明（--ink 的 rgb）");
+  assert.match(overlay, /background: var\(--dialog-overlay\)/, "遮罩必须使用随主题适配的遮罩令牌");
   assert.match(overlay, /overscroll-behavior:\s*contain/, "遮罩必须约束滚动链");
   const panel = cssRule(appDialogCss, /^\s*\.panel\s*\{/m);
-  assert.match(panel, /background: var\(--paper\)/, "面板必须用纸底");
-  assert.match(panel, /box-shadow: var\(--neu-out-lg\)/, "面板必须用大号新拟态外阴影");
+  assert.match(panel, /background: var\(--surface-raised\)/, "面板必须使用随深浅主题切换的抬升层背景");
+  assert.match(panel, /box-shadow: var\(--dialog-shadow\)/, "面板必须使用独立弹层阴影，随主题适配");
   assert.match(panel, /border-radius:\s*\d+px/, "面板必须大圆角");
   const title = cssRule(appDialogCss, /^\s*\.title\s*\{/m);
   assert.match(title, /font-family: var\(--serif\)/, "标题必须衬线字体");

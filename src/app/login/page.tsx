@@ -165,7 +165,7 @@ function LoginForm() {
   };
 
   const inputCls =
-    "w-full rounded-xl border border-pink-200 bg-[var(--surface)] px-4 py-3 text-[15px] text-[#292a27] outline-none transition placeholder:text-[#6f7066] focus:border-pink-400 focus:ring-2 focus:ring-pink-100";
+    "w-full rounded-xl border border-pink-200 bg-[var(--surface)] px-4 py-3 text-[15px] text-[var(--ink)] outline-none transition placeholder:text-[var(--muted)] focus:border-pink-400 focus:ring-2 focus:ring-pink-100";
 
   return (
     <AppShell eyebrow="会员中心" title="登录 / 注册" description="登录即注册；资料、登录方式与生图配额，一处管理。">
@@ -173,7 +173,7 @@ function LoginForm() {
         <div className="rounded-3xl border border-pink-100 bg-[var(--surface)] p-6 shadow-[var(--neu-out-md)] sm:p-8">
           <div className="space-y-4">
             <div>
-              <label htmlFor="phone" className="mb-1.5 block text-sm font-medium text-[#67685f]">手机号</label>
+              <label htmlFor="phone" className="mb-1.5 block text-sm font-medium text-[var(--muted)]">手机号</label>
               <input
                 id="phone"
                 type="tel"
@@ -186,7 +186,7 @@ function LoginForm() {
               />
             </div>
             <div>
-              <label htmlFor="code" className="mb-1.5 block text-sm font-medium text-[#67685f]">验证码</label>
+              <label htmlFor="code" className="mb-1.5 block text-sm font-medium text-[var(--muted)]">验证码</label>
               <div className="flex gap-2">
                 <input
                   id="code"
@@ -202,7 +202,7 @@ function LoginForm() {
                   type="button"
                   onClick={handleRequestCode}
                   disabled={countdown > 0 || status === "loading" || !/^1[3-9]\d{9}$/.test(phone)}
-                  className="shrink-0 rounded-xl border border-pink-200 bg-pink-50 px-4 text-sm font-semibold text-[#ac5145] transition hover:bg-pink-100 disabled:opacity-50"
+                  className="shrink-0 rounded-xl border border-pink-200 bg-pink-50 px-4 text-sm font-semibold text-[var(--coral-text)] transition hover:bg-pink-100 disabled:opacity-50"
                 >
                   {countdown > 0 ? `${countdown}s` : "获取验证码"}
                 </button>
@@ -213,12 +213,12 @@ function LoginForm() {
             {captchaVisible && (
               <div className="rounded-xl border border-pink-100 bg-pink-50/60 p-3">
                 <div className="mb-2 flex items-center justify-between">
-                  <p className="text-xs font-medium text-[#67685f]">人机验证：请输入图中的字符</p>
+                  <p className="text-xs font-medium text-[var(--muted)]">人机验证：请输入图中的字符</p>
                   <button
                     type="button"
                     onClick={fetchCaptcha}
                     disabled={captchaLoading}
-                    className="text-xs text-[#ac5145] underline-offset-2 hover:underline disabled:opacity-50"
+                    className="text-xs text-[var(--coral-text)] underline-offset-2 hover:underline disabled:opacity-50"
                   >
                     {captchaLoading ? "加载中…" : "换一张"}
                   </button>
@@ -242,7 +242,7 @@ function LoginForm() {
               type="button"
               onClick={handlePhoneLogin}
               disabled={status === "loading"}
-              className="w-full rounded-xl bg-[var(--coral)] py-3 text-[15px] font-semibold text-white shadow-[var(--neu-out-sm)] transition hover:opacity-90 disabled:opacity-50"
+              className="w-full rounded-xl bg-[var(--coral)] py-3 text-[15px] font-semibold text-[var(--button-text)] shadow-[var(--neu-out-sm)] transition hover:opacity-90 disabled:opacity-50"
             >
               {status === "loading" ? "请稍候…" : "手机号登录 / 注册"}
             </button>
@@ -259,7 +259,7 @@ function LoginForm() {
 
           {/* 微信登录 */}
           <div className="mt-6">
-            <div className="mb-3 flex items-center gap-3 text-xs text-[#6f7066]">
+            <div className="mb-3 flex items-center gap-3 text-xs text-[var(--muted)]">
               <span className="h-px flex-1 bg-pink-100" />
               其他方式
               <span className="h-px flex-1 bg-pink-100" />
@@ -273,15 +273,15 @@ function LoginForm() {
                   ? "微信登录需要企业认证（300 元/年），配置后开放"
                   : "使用微信扫码登录"
               }
-              className="min-h-11 w-full rounded-xl border border-[#22ac38]/40 bg-[#22ac38]/5 px-3 py-2.5 text-sm font-semibold text-[#1d9e31] transition hover:bg-[#22ac38]/10 disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-11 w-full rounded-xl border border-[var(--success-line)] bg-[var(--success-soft)] px-3 py-2.5 text-sm font-semibold text-[var(--success-text)] transition hover:bg-[var(--success-soft)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {wechatConfigured === false ? "微信登录（未配置）" : wechatConfigured === null ? "微信登录…" : "微信扫码登录"}
             </button>
           </div>
         </div>
 
-        <p className="mt-5 text-center text-xs leading-relaxed text-[#6f7066]">
-          登录即表示你同意 <Link href="/privacy" className="text-[#ac5145] underline-offset-2 hover:underline">隐私政策</Link>
+        <p className="mt-5 text-center text-xs leading-relaxed text-[var(--muted)]">
+          登录即表示你同意 <Link href="/privacy" className="text-[var(--coral-text)] underline-offset-2 hover:underline">隐私政策</Link>
           ；微信首次登录后需补绑手机号。
         </p>
       </div>

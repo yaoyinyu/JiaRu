@@ -7,6 +7,7 @@
    ========================================================================== */
 :root {
   color-scheme: light;
+  --surface-raised: #fffdf8;
   --paper: #f7f4ee;
   --surface: #f7f4ee;
   --ink: #292a27;
@@ -17,9 +18,36 @@
   --coral-soft: #f0e2db;
   --sage: #e3e7dd;
   --line: #deddd4;
+  --line-strong: #878276;
+  --brand-200: #e6cfc4;
+  --brand-300: #d9b3a6;
+  --brand-700: #6f352c;
+  --brand-800: #5a2b24;
+  --brand-900: #452119;
+  --sage-text: #5c6752;
+  --button-text: #ffffff;
+  --sage-action: #8a947f;
+  --sage-action-text: #292a27;
+  --success-soft: #ecfdf3;
+  --success-line: #a7f3d0;
+  --success-text: #047857;
+  --success-action: #047857;
+  --warning-soft: #fffbeb;
+  --warning-line: #fde68a;
+  --warning-text: #92400e;
+  --warning-action: #92400e;
+  --danger-soft: #fef2f2;
+  --danger-line: #fecaca;
+  --danger-text: #b91c1c;
   --radius-capsule: 999px;
   --shadow-dark: #d3ccbd;
   --shadow-light: #fffdf8;
+  --toggle-on-shadow: 2px 2px 5px rgba(172, 81, 69, .35), -2px -2px 5px rgba(255, 253, 248, .5);
+  --avatar-shadow: inset 0 1px 0 rgba(255,255,255,.9), 0 10px 26px rgba(41,42,39,.12);
+  --icon-inset-shadow: inset 0 1px 0 rgba(255,255,255,.8);
+  --dialog-overlay: rgba(41, 42, 39, .46);
+  --dialog-edge: transparent;
+  --dialog-shadow: var(--neu-out-lg);
   --neu-out-sm: 4px 4px 8px var(--shadow-dark), -4px -4px 8px var(--shadow-light);
   --neu-out-md: 6px 6px 12px var(--shadow-dark), -6px -6px 12px var(--shadow-light);
   --neu-out-lg: 8px 8px 18px var(--shadow-dark), -8px -8px 18px var(--shadow-light);
@@ -39,6 +67,57 @@
   /* 兼容旧变量名，避免残留引用失效 */
   --background: var(--paper);
   --foreground: var(--ink);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #1a1917;
+  --surface: #23211e;
+  --surface-raised: #2b2824;
+  --ink: #ece7de;
+  --muted: #a8a49a;
+  --coral: #d98a7d;
+  --coral-text: #e09a8d;
+  --coral-deep: #e8b3a8;
+  --coral-soft: #3a2c28;
+  --sage: #262a24;
+  --line: #3a3833;
+  --line-strong: #817c70;
+  --brand-200: var(--line-strong);
+  --brand-300: var(--coral);
+  --brand-700: var(--coral-deep);
+  --brand-800: var(--coral-deep);
+  --brand-900: var(--coral-deep);
+  --sage-text: #bac5ae;
+  --button-text: #1a1917;
+  --sage-action: #aab39f;
+  --sage-action-text: #1a1917;
+  --success-soft: #1c3027;
+  --success-line: #456b57;
+  --success-text: #8fd3aa;
+  --success-action: #63a879;
+  --warning-soft: #342b1c;
+  --warning-line: #695536;
+  --warning-text: #f0c77a;
+  --warning-action: #d1ac66;
+  --danger-soft: #382321;
+  --danger-line: #70413a;
+  --danger-text: #f29b8e;
+  --shadow-dark: #0e0d0c;
+  --shadow-light: #2c2a26;
+  --toggle-on-shadow: var(--neu-out-sm);
+  --avatar-shadow: var(--neu-out-sm);
+  --icon-inset-shadow: inset 0 1px 0 rgba(255,255,255,.06);
+  --dialog-overlay: rgba(6, 5, 4, .66);
+  --dialog-edge: var(--line);
+  --dialog-shadow: 0 22px 64px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(255, 255, 255, .04);
+  --neu-in-press-ink: inset 4px 4px 8px rgba(0, 0, 0, .5), inset -4px -4px 8px rgba(255, 255, 255, .045);
+  --neu-out-sm: 2px 3px 6px var(--shadow-dark), -1px -1px 3px var(--shadow-light);
+  --neu-out-md: 4px 6px 12px var(--shadow-dark), -1px -1px 3px var(--shadow-light);
+  --neu-out-lg: 6px 10px 24px var(--shadow-dark), -1px -1px 4px var(--shadow-light);
+  --neu-out-hover: 1px 2px 4px var(--shadow-dark), -1px -1px 2px var(--shadow-light);
+  --neu-in-sm: inset 2px 2px 4px var(--shadow-dark), inset -1px -1px 2px var(--shadow-light);
+  --neu-in-md: inset 3px 3px 6px var(--shadow-dark), inset -1px -1px 3px var(--shadow-light);
 }
 
 /* 桌面端阴影放大，光源方向不变（左上亮 / 右下暗） */
@@ -69,31 +148,62 @@
 }
 
 /* 旧 Tailwind 粉色刻度整体改映射到新品牌色：页面 class 不变，视觉切换 */
-@theme {
+@theme inline {
   /* 设计规范 §7.1 的 LG 断点（1100px，桌面完整导航档）；命名变体按值排序在 md 之后，保证层叠正确 */
   --breakpoint-wl: 68.75rem;
-  --color-pink-50: #f7f4ee;
-  --color-pink-100: #f0e2db;
-  --color-pink-200: #e6cfc4;
-  --color-pink-300: #d9b3a6;
-  --color-pink-400: #ac5145;
-  --color-pink-500: #a34b3f;
-  --color-pink-600: #884338;
-  --color-pink-700: #6f352c;
-  --color-pink-800: #5a2b24;
-  --color-pink-900: #452119;
-  --color-rose-50: #f7f4ee;
-  --color-rose-100: #f0e2db;
-  --color-rose-200: #e6cfc4;
-  --color-rose-300: #d9b3a6;
-  --color-rose-400: #ac5145;
-  --color-rose-500: #a34b3f;
-  --color-rose-600: #884338;
-  --color-purple-50: #e3e7dd;
-  --color-purple-100: #e3e7dd;
-  --color-purple-200: #d4dbc9;
-  --color-purple-400: #8a947f;
-  --color-purple-500: #7a8471;
+  --color-pink-50: var(--paper);
+  --color-pink-100: var(--coral-soft);
+  --color-pink-200: var(--brand-200);
+  --color-pink-300: var(--brand-300);
+  --color-pink-400: var(--coral);
+  --color-pink-500: var(--coral-text);
+  --color-pink-600: var(--coral-deep);
+  --color-pink-700: var(--brand-700);
+  --color-pink-800: var(--brand-800);
+  --color-pink-900: var(--brand-900);
+  --color-rose-50: var(--paper);
+  --color-rose-100: var(--coral-soft);
+  --color-rose-200: var(--brand-200);
+  --color-rose-300: var(--brand-300);
+  --color-rose-400: var(--coral);
+  --color-rose-500: var(--coral-text);
+  --color-rose-600: var(--coral-deep);
+  --color-purple-50: var(--sage);
+  --color-purple-100: var(--sage);
+  --color-purple-200: var(--line);
+  --color-purple-400: var(--muted);
+  --color-purple-500: var(--muted);
+  --color-slate-50: var(--surface);
+  --color-slate-100: var(--surface);
+  --color-slate-200: var(--line);
+  --color-slate-300: var(--line-strong);
+  --color-slate-400: var(--muted);
+  --color-slate-500: var(--muted);
+  --color-slate-600: var(--muted);
+  --color-slate-700: var(--ink);
+  --color-amber-50: var(--warning-soft);
+  --color-amber-100: var(--warning-soft);
+  --color-amber-200: var(--warning-line);
+  --color-amber-300: var(--warning-line);
+  --color-amber-500: var(--warning-action);
+  --color-amber-600: var(--warning-action);
+  --color-amber-700: var(--warning-text);
+  --color-amber-800: var(--warning-text);
+  --color-amber-900: var(--warning-text);
+  --color-emerald-50: var(--success-soft);
+  --color-emerald-100: var(--success-soft);
+  --color-emerald-200: var(--success-line);
+  --color-emerald-500: var(--success-action);
+  --color-emerald-600: var(--success-action);
+  --color-emerald-700: var(--success-text);
+  --color-emerald-800: var(--success-text);
+  --color-red-50: var(--danger-soft);
+  --color-red-100: var(--danger-soft);
+  --color-red-200: var(--danger-line);
+  --color-red-300: var(--danger-line);
+  --color-red-400: var(--danger-text);
+  --color-red-500: var(--danger-text);
+  --color-red-600: var(--danger-text);
 }
 
 body {
@@ -103,6 +213,12 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+}
+
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition: none !important;
 }
 
 h1, h2, h3 {
@@ -154,9 +270,15 @@ textarea:focus-visible, select:focus-visible, summary:focus-visible {
   will-change: transform;
 }
 
+:root[data-theme="dark"] .shimmer-sweep { --shimmer-opacity: .2; }
+
+:root[data-theme="dark"] :is(input:not([type="range"]):not([type="color"]):not([type="checkbox"]):not([type="radio"]), textarea, select) {
+  border-color: var(--line-strong);
+}
+
 @keyframes jiaru-sweep-fade-in {
   0% { opacity: 0; }
-  100% { opacity: 1; }
+  100% { opacity: var(--shimmer-opacity, 1); }
 }
 
 @keyframes jiaru-shimmer-spark {

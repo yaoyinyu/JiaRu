@@ -73,7 +73,7 @@
   padding: 0 22px;
   font-size: 13px;
   font-weight: 600;
-  color: #fff;
+  color: var(--button-text);
   box-shadow: var(--neu-out-sm);
   transition: opacity 150ms ease;
 }
@@ -85,8 +85,8 @@
 
 .errorMessage {
   border-radius: 12px;
-  background: #fdeaea;
+  background: var(--danger-soft);
   padding: 8px 12px;
   font-size: 12px;
-  color: #b3423a;
+  color: var(--danger-text);
 }

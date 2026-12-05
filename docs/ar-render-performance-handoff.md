@@ -31,8 +31,8 @@ PA2373 上，独立 CPU 材质 Worker 的三组短窗和 10 分钟混合运动�
 - **成品像素**。静止 3 次、混合运动 84 次，共 1,036,944 个 RGBA 字节逐字节一致。对照使用相同输入和颗粒图，读取的是 Worker 转回主线程的完整材质位图。
 - **故障与资源**。注入一次材质传输失败后，跟踪 Worker 持续运行，同步材质路径 10 秒绘制 250 个不同帧。另将一张材质位图延迟 300ms，其间注入 13 次丢手结果，迟到位图被丢弃，重入后恢复贴图。关闭时轨道、视频绑定和已启动 Worker 均完成释放。
 - **接入草案生产烟测**。ADB 恢复后，在 30 秒内实际绘制 880 个不同帧，29.33 次/秒、间隔 p95 44.1ms，显示 236 张 Worker 生成的材质位图。材质传输故障后 10 秒继续贴图 262 次，迟到位图在丢手时被关闭且未绘制，重入后 10 秒贴图 279 次。跟踪 Worker 故障后 Hands 恢复贴图。四组均停轨、解绑视频并各终止三个 Worker 一次，生产诊断事件为 0。测试结束已重新核对原 AR 标签，随后回收本次临时映射。
-- **集成版复验**。合入工作区后同机复跑四组烟测（正常 883 帧、29.43 次/秒、p95 49.0ms）、10 分钟长跑（17,604 帧、29.34 次/秒、逐分钟 p95 ≤45.5ms、电池 22.8–23.3°C、热状态 0）、换纹理/横竖布局/纯色切换与三次相机启停。报告与 SHA-256 见 [性能状态 §5.27](ar-render-performance-status.md)；补核脚本 `.tmp/ar-perf/production-material-integrated-endurance*.mjs`。
-- **已排除路径**。直接将 Canvas 甲根保护移到 WebGL2 后，贴图降至 19.50–19.90 次/秒，间隔 p95 增至 84.7–88.0ms。此前窄带读回、保护域合并和重叠采样复用也未稳定过门。详见 [性能状态 §5.21–5.26](ar-render-performance-status.md)。
+- **集成版复验**。合入工作区后同机复跑四组烟测（正常 883 帧、29.43 次/秒、p95 49.0ms）、10 分钟长跑（17,604 帧、29.34 次/秒、逐分钟 p95 ≤45.5ms、电池 22.8–23.3°C、热状态 0）、换纹理/横竖布局/纯色切换与三次相机启停。报告与 SHA-256 见 [性能状态 §5.27](archive/whitepaper-experiment-history.md#527-材质-worker-集成复验2026-11-24)；补核脚本 `.tmp/ar-perf/production-material-integrated-endurance*.mjs`。
+- **已排除路径**。直接将 Canvas 甲根保护移到 WebGL2 后，贴图降至 19.50–19.90 次/秒，间隔 p95 增至 84.7–88.0ms。此前窄带读回、保护域合并和重叠采样复用也未稳定过门。详见 [性能状态 §5.21–5.26](archive/whitepaper-experiment-history.md#521-甲根窄带读回对照)。
 
 ## 接手后的验证顺序
 
@@ -88,4 +88,4 @@ try {
 | 10 分钟回放 | `production-material-worker-soak.mjs` | `production-material-worker-soak-20261123.json` |
 | 接入草案的生产烟测 | `production-material-release-smoke.mjs` | `production-material-release-smoke-20261123.json` |
 
-报告 SHA-256 和阶段核验见 [11 月 23 日开发日志](../dev-log/2026-11-23.md) 与 [性能状态 §5.26](ar-render-performance-status.md#526-独立-cpu-材质合成-worker)。
+报告 SHA-256 和阶段核验见 [11 月 23 日开发日志](../dev-log/2026-11-23.md) 与 [性能状态 §5.26](archive/whitepaper-experiment-history.md#526-独立-cpu-材质合成-worker)。

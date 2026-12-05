@@ -620,20 +620,20 @@ export function NailCanvas({
         <button
           onClick={onUndo}
           disabled={!canUndo}
-          className="h-12 flex-1 rounded-2xl border border-pink-100 bg-[var(--surface)] text-sm font-medium text-[#67685f] shadow-sm transition-[transform,background-color,border-color,box-shadow,color] hover:-translate-y-0.5 hover:bg-[var(--surface)] active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
+          className="h-12 flex-1 rounded-2xl border border-pink-100 bg-[var(--surface)] text-sm font-medium text-[var(--muted)] shadow-sm transition-[transform,background-color,border-color,box-shadow,color] hover:-translate-y-0.5 hover:bg-[var(--surface)] active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
         >
           <span className="inline-flex items-center justify-center gap-1.5"><Icon name="undo" className="h-4 w-4" />撤销</span>
         </button>
         <button
           onClick={onReset}
-          className="h-12 flex-1 rounded-2xl border border-pink-100 bg-[var(--surface)] text-sm font-medium text-[#67685f] shadow-sm transition-[transform,background-color,border-color,box-shadow,color] hover:-translate-y-0.5 hover:bg-[var(--surface)] active:scale-95"
+          className="h-12 flex-1 rounded-2xl border border-pink-100 bg-[var(--surface)] text-sm font-medium text-[var(--muted)] shadow-sm transition-[transform,background-color,border-color,box-shadow,color] hover:-translate-y-0.5 hover:bg-[var(--surface)] active:scale-95"
         >
           <span className="inline-flex items-center justify-center gap-1.5"><Icon name="reset" className="h-4 w-4" />重置</span>
         </button>
         <button
           onClick={() => void handleSave()}
           disabled={placements.length === 0}
-          className="h-12 flex-1 rounded-2xl bg-[var(--coral)] text-sm font-medium text-white shadow-[var(--neu-out-sm)] transition-[transform,background-color,border-color,box-shadow,color] hover:-translate-y-0.5 hover:shadow-[var(--neu-out-sm)] active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
+          className="h-12 flex-1 rounded-2xl bg-[var(--coral)] text-sm font-medium text-[var(--button-text)] shadow-[var(--neu-out-sm)] transition-[transform,background-color,border-color,box-shadow,color] hover:-translate-y-0.5 hover:shadow-[var(--neu-out-sm)] active:scale-95 disabled:cursor-not-allowed disabled:opacity-30"
         >
           <span className="inline-flex items-center justify-center gap-1.5"><Icon name="save" className="h-4 w-4" />保存</span>
         </button>
@@ -643,4 +643,4 @@ export function NailCanvas({
 }
 
 const ACTION_PROMPT_CLASS =
-  "rounded-xl border border-amber-300 bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[#67685f] shadow-sm transition hover:-translate-y-0.5 hover:text-amber-800 active:scale-95";
+  "rounded-xl border border-amber-300 bg-[var(--surface)] px-3 py-1.5 text-xs font-medium text-[var(--muted)] shadow-sm transition hover:-translate-y-0.5 hover:text-amber-800 active:scale-95";

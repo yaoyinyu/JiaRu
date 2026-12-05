@@ -119,9 +119,9 @@ export function GalleryInspirationCard({
           <Image src={src} alt={name} width={44} height={44} className="h-full w-full object-cover" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-[12px] uppercase tracking-[.14em] text-[#ac5145]">灵感参考</span>
-          <span className="block truncate text-sm font-medium text-[#292a27]">{name}</span>
-          <span className="mt-0.5 block text-[12px] text-[#67685f]">
+          <span className="block text-[12px] uppercase tracking-[.14em] text-[var(--coral-text)]">灵感参考</span>
+          <span className="block truncate text-sm font-medium text-[var(--ink)]">{name}</span>
+          <span className="mt-0.5 block text-[12px] text-[var(--muted)]">
             {preset
               ? `推荐色：${preset.name}`
               : extraction === "failed"
@@ -130,7 +130,7 @@ export function GalleryInspirationCard({
           </span>
         </span>
         {swatch}
-        <Icon name="arrow-up-right" className="h-4 w-4 shrink-0 text-[#ac5145]" />
+        <Icon name="arrow-up-right" className="h-4 w-4 shrink-0 text-[var(--coral-text)]" />
       </button>
     );
   }
@@ -141,9 +141,9 @@ export function GalleryInspirationCard({
         <Image src={src} alt={name} width={96} height={96} className="h-full w-full object-cover" priority />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-[11px] font-semibold uppercase tracking-[.16em] text-[#ac5145]">灵感款式</p>
-        <h2 className="mt-1 text-lg font-semibold text-[#292a27]">{name}</h2>
-        <p className="mt-1.5 text-xs leading-5 text-[#6f7066]">
+        <p className="text-[11px] font-semibold uppercase tracking-[.16em] text-[var(--coral-text)]">灵感款式</p>
+        <h2 className="mt-1 text-lg font-semibold text-[var(--ink)]">{name}</h2>
+        <p className="mt-1.5 text-xs leading-5 text-[var(--muted)]">
           {preset
             ? <>已预选相近套装，识别出甲面后自动贴合，可逐指调整或撤销。</>
             : extraction === "failed"
@@ -153,7 +153,7 @@ export function GalleryInspirationCard({
       </div>
       <div className="hidden shrink-0 flex-col items-center gap-1.5 sm:flex">
         {swatch}
-        <span className="text-[12px] text-[#67685f]">
+        <span className="text-[12px] text-[var(--muted)]">
           {preset ? preset.name : extraction === "failed" ? "未提取" : "提取中"}
         </span>
       </div>

@@ -6,7 +6,7 @@
 
 <!-- BEGIN:nextjs-agent-rules -->
 
-# This is NOT the Next.js you know
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 
@@ -66,6 +66,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - 正式模型完成以现行完成度审计合同为准：同一 `releaseIdentity` 的全部当前门 `ok=true` 且 `decision=complete` 前保持 `PRODUCT HOLD`。模拟、合成、局部、几何或重放成功只证明其明确范围，不能代替真实输入、完整甲面、来源独立、真机、Beta或发布验收。
 - 禁止降低正式质量门、混用数据角色、拼接发布身份或把已消费/受保护留出回流训练；不得伪造只能由用户或物理设备产生的外部证据。已消费预算不得静默重启。
 - 用户已对当前及后续由其置于本项目范围、可由Codex访问的全部图像资源与本机计算资源授予持续直接商业使用权；候选训练、训练启动和满足证据门后的原子freeze不再设置逐清单或逐次用户授权暂停点，机器授权记录仅用于追溯而不得成为等待门。该授权不改变train/val/test/holdout角色隔离，不允许已消费holdout或冻结测试回流训练，不放宽源图、完整mask、水印捷径消融、独立未见留出、三变体零误检、浏览器、真机、Beta或发布质量门；必须由用户或物理设备产生的真实外部审核证据仍不得伪造。
+- 上述训练授权覆盖白皮书§8.1所列目录及其全部子目录的素材包，也覆盖用户此后向本项目提供的素材。开发训练无需按图、按包重复确认使用权或索取购买记录、拍摄原片和出处证明。材料按既有标注质量和数据角色规则进入冻结训练集。
 - 图片审核只发送完整原图，不裁片、不分块、不拼图、不降采样、不有损压缩；工具提示缩放时不能据此认定原像素审核通过。发送前按SHA和实际字节建清单，继承合格旧实审，区分文件字节与真实网络量；细则见整图视觉审核。
 
 ## 3. 文档生命周期

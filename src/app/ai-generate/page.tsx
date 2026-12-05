@@ -250,8 +250,8 @@ function AiGeneratePageBody({
   const chipClass = (active: boolean) =>
     `inline-flex min-h-11 items-center rounded-full border px-3 py-1.5 text-xs transition ${
       active
-        ? "border-pink-300 bg-pink-100 text-[#ac5145]"
-        : "border-pink-100 bg-pink-50/65 text-[#a34b3f] hover:bg-[var(--surface)]"
+        ? "border-pink-300 bg-pink-100 text-[var(--coral-text)]"
+        : "border-pink-100 bg-pink-50/65 text-[var(--coral-text)] hover:bg-[var(--surface)]"
     }`;
 
   // Track the last shown prompt index for each style label to avoid immediate repeats.
@@ -518,12 +518,12 @@ function AiGeneratePageBody({
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={url} alt="AI 生成的美甲设计" className="mx-auto max-h-[520px] w-full rounded-[22px] object-contain shadow-[var(--neu-out-md)]" />
       <div className="mx-auto mt-4 flex w-fit gap-2">
-        <button onClick={handleSave} className="flex rounded-full bg-[var(--surface)] px-5 py-2.5 text-xs font-medium text-[#a34b3f] shadow-sm transition hover:bg-[var(--surface)]">保存设计到本地</button>
+        <button onClick={handleSave} className="flex rounded-full bg-[var(--surface)] px-5 py-2.5 text-xs font-medium text-[var(--coral-text)] shadow-sm transition hover:bg-[var(--surface)]">保存设计到本地</button>
         <button
           onClick={handleCollect}
           disabled={collectState === "saving" || collectState === "saved" || collectStorage === "unavailable"}
           title={collectStorage === "unavailable" ? "当前浏览器不支持本地收录" : undefined}
-          className="flex items-center gap-1.5 rounded-full bg-[#8a947f]/90 px-5 py-2.5 text-xs font-medium text-white shadow-sm transition hover:bg-[#8a947f] disabled:cursor-not-allowed disabled:opacity-55"
+          className="flex items-center gap-1.5 rounded-full bg-[var(--sage-action)] px-5 py-2.5 text-xs font-medium text-[var(--sage-action-text)] shadow-sm transition hover:bg-[var(--sage-action)] disabled:cursor-not-allowed disabled:opacity-55"
         >
           {collectStorage === "unavailable" ? (
             <>当前浏览器不支持本地收录</>
@@ -560,7 +560,7 @@ function AiGeneratePageBody({
             type="button"
             onClick={() => setShowPrevious((v) => !v)}
             aria-expanded={showPrevious}
-            className="text-[11px] font-medium text-[#a34b3f] underline underline-offset-2"
+            className="text-[11px] font-medium text-[var(--coral-text)] underline underline-offset-2"
           >
             {showPrevious ? "收起上一版" : "查看上一版"}
           </button>
@@ -568,8 +568,8 @@ function AiGeneratePageBody({
             <div className="mt-2">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={previousResult.url} alt="上一版生成结果" className="mx-auto max-h-[280px] w-full rounded-xl object-contain" />
-              <p className="mt-1 text-[12px] text-[#6f7066]">{previousResult.snapshot.engine} · {previousResult.snapshot.size} · {previousResult.snapshot.ratio}</p>
-              <button type="button" onClick={promotePrevious} className="mt-2 text-[11px] font-medium text-[#a34b3f] underline underline-offset-2">
+              <p className="mt-1 text-[12px] text-[var(--muted)]">{previousResult.snapshot.engine} · {previousResult.snapshot.size} · {previousResult.snapshot.ratio}</p>
+              <button type="button" onClick={promotePrevious} className="mt-2 text-[11px] font-medium text-[var(--coral-text)] underline underline-offset-2">
                 设为主结果
               </button>
             </div>
@@ -584,40 +584,40 @@ function AiGeneratePageBody({
       <div className="fade-in-up fade-in-up-slow grid overflow-hidden rounded-[30px] bg-[var(--surface)] shadow-[var(--neu-out-md)] lg:grid-cols-[.9fr_1.1fr]">
         <section className="p-5 sm:p-8">
           <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold uppercase tracking-[.16em] text-[#ac5145]">Creative brief</p>
-            <span className={`text-[11px] ${promptOverLimit ? "font-medium text-red-500" : "text-[#6f7066]"}`}>{prompt.length}/{promptLimit}</span>
+            <p className="text-xs font-semibold uppercase tracking-[.16em] text-[var(--coral-text)]">Creative brief</p>
+            <span className={`text-[11px] ${promptOverLimit ? "font-medium text-red-500" : "text-[var(--muted)]"}`}>{prompt.length}/{promptLimit}</span>
           </div>
-          <label htmlFor="ai-prompt" className="mt-5 block text-xs font-semibold text-[#292a27]">设计描述</label>
-          <textarea id="ai-prompt" value={prompt} onChange={(event) => setPromptDraft(event.target.value)} placeholder="例如：银色亮片渐变，带一点月光感，简约但有细节…" maxLength={promptLimit} aria-invalid={promptOverLimit || undefined} className="mt-2 h-40 w-full resize-none rounded-2xl border border-pink-100/70 bg-[var(--surface)] p-4 text-sm leading-7 text-[#292a27] outline-none transition placeholder:text-[#6f7066] focus:border-pink-300 focus:ring-4 focus:ring-pink-100/50" />
+          <label htmlFor="ai-prompt" className="mt-5 block text-xs font-semibold text-[var(--ink)]">设计描述</label>
+          <textarea id="ai-prompt" value={prompt} onChange={(event) => setPromptDraft(event.target.value)} placeholder="例如：银色亮片渐变，带一点月光感，简约但有细节…" maxLength={promptLimit} aria-invalid={promptOverLimit || undefined} className="mt-2 h-40 w-full resize-none rounded-2xl border border-pink-100/70 bg-[var(--surface)] p-4 text-sm leading-7 text-[var(--ink)] outline-none transition placeholder:text-[var(--muted)] focus:border-pink-300 focus:ring-4 focus:ring-pink-100/50" />
           {promptOverLimit && (
             <p className="mt-2 text-[11px] text-red-500">最多 {promptLimit} 字，已 {prompt.length} 字，请缩短后再生成。</p>
           )}
-          <p className="mt-6 text-xs font-semibold text-[#292a27]">参考图（可选）</p>
+          <p className="mt-6 text-xs font-semibold text-[var(--ink)]">参考图（可选）</p>
           {referenceImage ? (
             <div className="mt-3 flex items-center gap-3 rounded-2xl border border-pink-100/70 bg-[var(--surface)] p-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={referenceImage} alt="手部参考图" className="h-16 w-16 rounded-xl object-cover" />
-              <div className="flex-1 text-xs text-[#6f7066]">
-                <p className="font-medium text-[#292a27]">{refSourceName ? `已带入灵感「${refSourceName}」` : "已添加参考图"}</p>
+              <div className="flex-1 text-xs text-[var(--muted)]">
+                <p className="font-medium text-[var(--ink)]">{refSourceName ? `已带入灵感「${refSourceName}」` : "已添加参考图"}</p>
                 <p className="mt-1">生成结果将直接呈现在图中手部指甲上</p>
               </div>
-              <button onClick={removeReferenceImage} className="rounded-full border border-pink-100 bg-pink-50/65 px-3 py-1.5 text-xs text-[#a34b3f] transition hover:bg-[var(--surface)]">移除</button>
+              <button onClick={removeReferenceImage} className="rounded-full border border-pink-100 bg-pink-50/65 px-3 py-1.5 text-xs text-[var(--coral-text)] transition hover:bg-[var(--surface)]">移除</button>
             </div>
           ) : (
-            <label className="mt-3 flex h-20 w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-pink-200 bg-[var(--surface)] text-xs text-[#6f7066] transition hover:border-pink-300 hover:bg-[var(--surface)]">
+            <label className="mt-3 flex h-20 w-full cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-pink-200 bg-[var(--surface)] text-xs text-[var(--muted)] transition hover:border-pink-300 hover:bg-[var(--surface)]">
               <Icon name="camera" className="h-6 w-6" />
               点击上传手部照片
               <input type="file" accept="image/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) handleReferenceFile(file); event.target.value = ""; }} />
             </label>
           )}
-          {referenceError ? <p className="mt-2 text-[11px] text-red-400">{referenceError}</p> : <p className="mt-2 text-[11px] text-[#67685f]">选择图片后先在本地预览；点击生成时，参考图和描述才会发给所选引擎（Agnes AI 或火山方舟）</p>}
-          <p className="mt-6 text-xs font-semibold text-[#292a27]">从一个风格开始</p>
+          {referenceError ? <p className="mt-2 text-[11px] text-red-400">{referenceError}</p> : <p className="mt-2 text-[11px] text-[var(--muted)]">选择图片后先在本地预览；点击生成时，参考图和描述才会发给所选引擎（Agnes AI 或火山方舟）</p>}
+          <p className="mt-6 text-xs font-semibold text-[var(--ink)]">从一个风格开始</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            {AI_STYLE_PROMPTS.map((group) => <button key={group.label} onClick={() => handleStyleClick(group.label)} className="inline-flex min-h-11 items-center rounded-full border border-pink-100 bg-pink-50/65 px-3 py-2 text-xs text-[#a34b3f] transition hover:-translate-y-0.5 hover:bg-[var(--surface)] hover:shadow-sm">{group.label}</button>)}
+            {AI_STYLE_PROMPTS.map((group) => <button key={group.label} onClick={() => handleStyleClick(group.label)} className="inline-flex min-h-11 items-center rounded-full border border-pink-100 bg-pink-50/65 px-3 py-2 text-xs text-[var(--coral-text)] transition hover:-translate-y-0.5 hover:bg-[var(--surface)] hover:shadow-sm">{group.label}</button>)}
           </div>
           <div className="mt-6 space-y-5">
             <div>
-              <p className="text-xs font-semibold text-[#292a27]">生成引擎</p>
+              <p className="text-xs font-semibold text-[var(--ink)]">生成引擎</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {ENGINE_OPTIONS.map((opt) => (
                   <button key={opt.value} type="button" aria-pressed={engine === opt.value} onClick={() => handleEngineClick(opt.value)} className={chipClass(engine === opt.value)}>{opt.label}</button>
@@ -625,7 +625,7 @@ function AiGeneratePageBody({
               </div>
             </div>
             <div>
-              <p className="text-xs font-semibold text-[#292a27]">画面比例</p>
+              <p className="text-xs font-semibold text-[var(--ink)]">画面比例</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {AI_IMAGE_RATIOS.map((r) => (
                   <button key={r} type="button" aria-pressed={ratio === r} onClick={() => setRatio(r)} className={chipClass(ratio === r)}>{r}</button>
@@ -633,19 +633,19 @@ function AiGeneratePageBody({
               </div>
             </div>
             <div>
-              <p className="text-xs font-semibold text-[#292a27]">输出尺寸</p>
+              <p className="text-xs font-semibold text-[var(--ink)]">输出尺寸</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {engineSizeOptions(engine).map((s) => (
                   <button key={s} type="button" aria-pressed={size === s} onClick={() => setSize(s)} className={chipClass(size === s)}>{s}</button>
                 ))}
               </div>
             </div>
-            <p className="text-[11px] text-[#67685f]">输出尺寸：{resolvedDimension.replace("x", " × ")}（{size} · {ratio}）</p>
+            <p className="text-[11px] text-[var(--muted)]">输出尺寸：{resolvedDimension.replace("x", " × ")}（{size} · {ratio}）</p>
           </div>
-          <button onClick={handleGenerate} disabled={status === "loading" || !prompt.trim() || promptOverLimit} className="mt-7 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--coral)] text-sm font-semibold text-white shadow-[var(--neu-out-sm)] transition hover:-translate-y-0.5 hover:shadow-[var(--neu-out-md)] active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-40">
+          <button onClick={handleGenerate} disabled={status === "loading" || !prompt.trim() || promptOverLimit} className="mt-7 flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--coral)] text-sm font-semibold text-[var(--button-text)] shadow-[var(--neu-out-sm)] transition hover:-translate-y-0.5 hover:shadow-[var(--neu-out-md)] active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-40">
             {status === "loading" ? <span key="btn-loading" className="fade-in-up inline-flex items-center gap-2"><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />正在生成设计</span> : <span key="btn-idle" className="fade-in-up inline-flex items-center gap-2">生成我的美甲设计 <span aria-hidden="true"><Icon name="sparkles" className="h-4 w-4" /></span></span>}
           </button>
-          <p className="mt-4 text-center text-[11px] text-[#67685f]">点击生成会发送描述和所选参考图；服务商的数据处理规则见隐私页。产品改进计划可单独管理</p>
+          <p className="mt-4 text-center text-[11px] text-[var(--muted)]">点击生成会发送描述和所选参考图；服务商的数据处理规则见隐私页。产品改进计划可单独管理</p>
         </section>
         <section className="relative flex min-h-[390px] items-center justify-center overflow-hidden border-t border-[var(--line)] bg-[var(--paper)] p-5 lg:border-l lg:border-t-0 sm:p-8">
           {status === "success" && imageUrl ? (
@@ -687,20 +687,20 @@ function AiGeneratePageBody({
               <Icon name="circle" className="h-8 w-8 text-[var(--muted)]" />
               <h2 className="mt-3 font-semibold text-[var(--ink)]">已取消本次生成</h2>
               <p className="mt-2 text-xs leading-5 text-[var(--muted)]">当前设置已保留，可随时再试。</p>
-              <button onClick={handleGenerate} className="mt-4 text-xs font-medium text-[#ac5145] underline">再试一次</button>
+              <button onClick={handleGenerate} className="mt-4 text-xs font-medium text-[var(--coral-text)] underline">再试一次</button>
             </div>
           ) : status === "loading" ? (
             <>
               <div className="shimmer-sweep pointer-events-none" />
               <div key="loading" role="status" aria-live="polite" className="fade-in-up text-center">
-                <div className="mx-auto grid h-28 w-28 place-items-center rounded-[32px] bg-[var(--surface)] shadow-[var(--neu-out-md)]"><Icon name="sparkles" className="shimmer-spark h-10 w-10 text-[#ac5145]" /></div>
+                <div className="mx-auto grid h-28 w-28 place-items-center rounded-[32px] bg-[var(--surface)] shadow-[var(--neu-out-md)]"><Icon name="sparkles" className="shimmer-spark h-10 w-10 text-[var(--coral-text)]" /></div>
                 <h2 className="mt-6 font-[var(--serif)] text-xl font-medium text-[var(--ink)]">正在凝聚你的灵感…</h2>
                 <p className="mt-2 text-xs text-[var(--muted)]">色彩与材质正在生成，请稍候</p>
               </div>
               {/* 等待计数与取消按钮在 live region 之外，读屏不会反复播报秒数。 */}
               <div className="absolute inset-x-0 bottom-6 flex flex-col items-center gap-2">
-                <p aria-hidden="true" className="text-[11px] text-[#6f7066]">已等待 {elapsedSeconds} 秒</p>
-                <button type="button" onClick={handleCancelGenerate} className="rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-medium text-[#a34b3f] transition hover:bg-pink-50/65">
+                <p aria-hidden="true" className="text-[11px] text-[var(--muted)]">已等待 {elapsedSeconds} 秒</p>
+                <button type="button" onClick={handleCancelGenerate} className="rounded-full border border-[var(--line)] bg-[var(--surface)] px-4 py-2 text-xs font-medium text-[var(--coral-text)] transition hover:bg-pink-50/65">
                   取消生成
                 </button>
               </div>

@@ -10,7 +10,7 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(41, 42, 39, .46); /* 墨色半透明遮罩（--ink 的 rgb） */
+  background: var(--dialog-overlay);
   overscroll-behavior: contain;
   animation: dialog-overlay-in var(--dur-soft) var(--ease-soft) both;
 }
@@ -22,9 +22,10 @@
   max-height: 100%;
   flex-direction: column;
   padding: 26px 26px 22px;
+  border: 1px solid var(--dialog-edge);
   border-radius: 30px;
-  background: var(--paper);
-  box-shadow: var(--neu-out-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--dialog-shadow);
   outline: none;
   overscroll-behavior: contain;
   animation: dialog-panel-in 280ms var(--ease-spring) both;

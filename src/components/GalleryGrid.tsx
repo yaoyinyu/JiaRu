@@ -61,7 +61,7 @@ export function GalleryGrid() {
               className="relative block aspect-square overflow-hidden bg-[var(--sage)]"
             >
               <Image src={item.src} alt={item.name} width={360} height={360} className="h-full w-full object-cover transition duration-500 group-hover:opacity-90" />
-              <span className="absolute left-2.5 top-2.5 rounded-full bg-[var(--surface)] px-2.5 py-1 font-[var(--serif)] text-[12px] tracking-[.16em] text-[#6f7066] shadow-[var(--neu-out-sm)]">LOOK {String(index + 1).padStart(2, "0")}</span>
+              <span className="absolute left-2.5 top-2.5 rounded-full bg-[var(--surface)] px-2.5 py-1 font-[var(--serif)] text-[12px] tracking-[.16em] text-[var(--muted)] shadow-[var(--neu-out-sm)]">LOOK {String(index + 1).padStart(2, "0")}</span>
             </button>
             <div className="p-3 sm:p-4">
               <button
@@ -76,7 +76,7 @@ export function GalleryGrid() {
                   <Icon name="palette" className="h-4 w-4" />
                   试色
                 </Link>
-                <Link href={`/ai-generate?gallery=${item.id}`} aria-label={`为「${item.name}」生成 AI 相似款`} className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--sage)] px-3 text-xs font-medium text-[#5c6752] transition hover:shadow-[var(--neu-out-sm)]">
+                <Link href={`/ai-generate?gallery=${item.id}`} aria-label={`为「${item.name}」生成 AI 相似款`} className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--sage)] px-3 text-xs font-medium text-[var(--sage-text)] transition hover:shadow-[var(--neu-out-sm)]">
                   <Icon name="sparkles" className="h-4 w-4" />
                   AI 相似款
                 </Link>
@@ -101,14 +101,14 @@ export function GalleryGrid() {
             className="flex min-h-11 flex-col justify-center rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3.5 transition hover:border-pink-200 hover:shadow-[var(--neu-out-sm)]"
           >
             <span className="text-sm font-medium text-[var(--ink)]">上传手部照片 · 静态试色</span>
-            <span className="mt-0.5 text-xs leading-5 text-[#67685f]">自动定位甲面并贴合相近纹理套装，可逐指调整</span>
+            <span className="mt-0.5 text-xs leading-5 text-[var(--muted)]">自动定位甲面并贴合相近纹理套装，可逐指调整</span>
           </Link>
           <Link
             href={chooser ? `/ar-tryon?gallery=${chooser.id}` : "#"}
             className="flex min-h-11 flex-col justify-center rounded-2xl border border-[var(--line)] bg-[var(--surface)] px-4 py-3.5 transition hover:border-pink-200 hover:shadow-[var(--neu-out-sm)]"
           >
             <span className="text-sm font-medium text-[var(--ink)]">开启摄像头 · AR 实时预览</span>
-            <span className="mt-0.5 text-xs leading-5 text-[#67685f]">提取该款纹理实时试戴（需摄像头权限）</span>
+            <span className="mt-0.5 text-xs leading-5 text-[var(--muted)]">提取该款纹理实时试戴（需摄像头权限）</span>
           </Link>
         </div>
       </AppDialog>
@@ -410,7 +410,7 @@ function CollectsSection() {
               <div className="relative aspect-square overflow-hidden bg-[var(--sage)]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={url} alt="我的收录" className="h-full w-full object-cover transition duration-500 group-hover:opacity-90" />
-                <span className="absolute left-2.5 top-2.5 rounded-full bg-[var(--surface)] px-2.5 py-1 text-[12px] tracking-[.1em] text-[#6f7066] shadow-[var(--neu-out-sm)]">我的收录</span>
+                <span className="absolute left-2.5 top-2.5 rounded-full bg-[var(--surface)] px-2.5 py-1 text-[12px] tracking-[.1em] text-[var(--muted)] shadow-[var(--neu-out-sm)]">我的收录</span>
               </div>
               <div className="p-3 sm:p-4">
                 <div className="flex items-center justify-between gap-2">
@@ -422,13 +422,13 @@ function CollectsSection() {
                     onClick={() => handleDelete(record.id)}
                     disabled={busy}
                     aria-label="删除这条收录（5 秒内可撤销）"
-                    className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-[#b6b3a5] transition hover:bg-[var(--coral-soft)] hover:text-[var(--coral-deep)]"
+                    className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-[var(--muted)] transition hover:bg-[var(--coral-soft)] hover:text-[var(--coral-deep)]"
                   >
                     <Icon name="trash" className="h-3.5 w-3.5" />
                   </button>
                 </div>
                 <div className="mt-2.5 grid grid-cols-2 gap-2">
-                  <Link href={`/ai-generate?collect=${record.id}`} aria-label="为这条收录生成 AI 相似款" className="grid h-11 place-items-center rounded-full bg-[var(--sage)] text-[#5c6752] transition hover:shadow-[var(--neu-out-sm)]">
+                  <Link href={`/ai-generate?collect=${record.id}`} aria-label="为这条收录生成 AI 相似款" className="grid h-11 place-items-center rounded-full bg-[var(--sage)] text-[var(--sage-text)] transition hover:shadow-[var(--neu-out-sm)]">
                     <Icon name="sparkles" className="h-[18px] w-[18px]" />
                   </Link>
                   <Link href={`/ar-tryon?collect=${record.id}`} aria-label="AR 试戴这条收录（需要摄像头权限）" className="grid h-11 place-items-center rounded-full bg-[var(--surface)] text-[var(--muted)] shadow-[var(--neu-out-sm)] transition hover:text-[var(--coral-deep)] hover:shadow-[var(--neu-out-hover)]">

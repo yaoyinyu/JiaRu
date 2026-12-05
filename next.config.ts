@@ -1,5 +1,5 @@
 const nextConfig = {
-  distDir: process.env.NEXT_PUBLIC_AR_WORKER_CANDIDATE === "1" ? ".next-ar-worker" : ".next",
+  distDir: process.env.NEXT_DIST_DIR ?? (process.env.NEXT_PUBLIC_AR_WORKER_CANDIDATE === "1" ? ".next-ar-worker" : ".next"),
   // 不暴露 X-Powered-By: Next.js，减少框架指纹（2026-09-24 安全加固）
   poweredByHeader: false,
   // 框架按 hostname 比较；额外来源仅接受精确主机，独立于 API 的完整 Origin。
@@ -25,6 +25,9 @@ const nextConfig = {
       { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
       { key: "X-DNS-Prefetch-Control", value: "off" },
       { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+      ...(process.env.NEXT_PUBLIC_AR_SEG_THREADS === "1" ? [{
+        key: "Cross-Origin-Embedder-Policy", value: "credentialless",
+      }] : []),
       { key: "Content-Security-Policy-Report-Only", value: csp },
     ];
     return [

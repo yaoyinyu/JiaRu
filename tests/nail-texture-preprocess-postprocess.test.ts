@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { flattenDetectionRows } from "../src/lib/nail-texture-recognition/postprocess.ts";
 import {
   estimateMaskPrincipalAngle,
   postprocessNailTextureDetections,
@@ -8,6 +9,51 @@ import {
 } from "../src/lib/nail-texture-recognition/index.ts";
 
 // 2×1 源在双线性映射下恰取整数列（sx=0/1，fx=0，右列触发 sx≥srcW−1 钳边），期望值与最近邻一致。
+test("dense detection admission preserves full-row decoding, ties and non-finite normalization", () => {
+  const preprocess = preprocessNailTextureImage({ width: 32, height: 24, data: new Uint8ClampedArray(32 * 24 * 4) }, 32);
+  const attributes = 7, count = 31;
+  const data = new Float32Array(attributes * count);
+  for (let index = 0; index < count; index++) {
+    const row = [3 + index % 6 * 5, 5 + Math.floor(index / 6) * 4, 3, 4,
+      [.2, .35, .5, .9][index % 4], Math.sin(index), Math.cos(index)];
+    row.forEach((value, channel) => { data[channel * count + index] = value; });
+  }
+  for (const [channel, index, value] of [[0, 1, NaN], [1, 2, -0], [2, 3, 0], [3, 4, Infinity],
+    [4, 5, NaN], [4, 6, Infinity], [5, 7, NaN], [6, 8, -0]]) data[channel * count + index] = value;
+  const proto = { dims: [1, 2, 8, 8], data: Float32Array.from({ length: 128 }, (_, i) => Math.sin(i * .7)) };
+  for (const suppliedData of [data, data.slice(0, -1), Array.from(data)]) {
+    const det = { dims: [1, attributes, count], data: suppliedData };
+    const rows = flattenDetectionRows(det).map(([cx, cy, width, length, score, ...coefficients]) =>
+      ({ cx, cy, width, length, score, coefficients }));
+    for (const includeLowConfidenceCandidates of [false, true]) for (const includeMaskProbabilities of [false, true]) {
+      const options = { maxCandidates: 10, scoreThreshold: .35, includeLowConfidenceCandidates, includeMaskProbabilities };
+      const actual = postprocessNailTextureDetections({ det, proto }, preprocess, options);
+      const expected = postprocessNailTextureDetections({ proto }, preprocess, { ...options, detectionRows: rows });
+      assert.deepEqual(actual, expected);
+    }
+  }
+});
+
+test("optional continuous mask samples preserve candidate selection, binary pixels and crop bounds", () => {
+  const pre = preprocessNailTextureImage({ width: 16, height: 8, data: new Uint8ClampedArray(512) }, 16);
+  const outputs = { proto: { dims: [1, 1, 4, 4], data: Float32Array.from([
+    9, 9, 9, 9, -2, 2, 4, -4, -3, 3, 5, -5, 9, 9, 9, 9,
+  ]) } };
+  const options = { detectionRows: [{ cx: 6, cy: 8, width: 3, length: 2, score: 0.9, coefficients: [1] }] };
+  const legacy = postprocessNailTextureDetections(outputs, pre, options);
+  const continuous = postprocessNailTextureDetections(outputs, pre, { ...options, includeMaskProbabilities: true });
+  assert.equal(continuous.length, 1);
+  const { probabilities, ...mask } = continuous[0].mask!;
+  assert.ok(probabilities);
+  assert.deepEqual({ ...continuous[0], mask }, legacy[0]);
+  assert.equal(legacy[0].mask?.probabilities, undefined);
+  assert.equal(mask.width, 4);
+  assert.equal(mask.height, 2);
+  assert.deepEqual(Array.from(mask.data), [0, 1, 0, 0, 0, 1, 0, 0]);
+  assert.equal(probabilities[3], 0); // outside the model box, even though the prototype is nonzero
+  assert.ok(probabilities[1] > 0.8 && probabilities[1] < 0.9);
+});
+
 test("preprocessNailTextureImage creates CHW float tensor", () => {
   const source = {
     width: 2,

@@ -124,21 +124,21 @@ function SectionCard({ number, icon, title, text, badge }: { number: string; ico
   // 隐私说明属于静态内容（方案 §8.2 Level 1）：细边框、无浮起阴影、hover 不位移。
   return (
     <section className="group relative overflow-hidden rounded-[26px] border border-[var(--line)] bg-[var(--surface)] p-6">
-      <span aria-hidden className="pointer-events-none absolute right-0 -top-3 select-none text-[120px] font-black leading-none text-[var(--coral-soft)] transition-colors duration-300 group-hover:text-[#e6d3c9]">
+      <span aria-hidden className="pointer-events-none absolute right-0 -top-3 select-none text-[120px] font-black leading-none text-[var(--coral-soft)] transition-colors duration-300 group-hover:text-[var(--line)]">
         {number}
       </span>
       <div className="relative">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--coral-soft)] text-[#a34b3f] shadow-[inset_0_1px_0_rgba(255,255,255,.8)]">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--coral-soft)] text-[var(--coral-text)] shadow-[var(--icon-inset-shadow)]">
           <Icon name={icon} />
         </span>
       </div>
-      <h2 className="relative mt-5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-lg font-semibold text-[#292a27]">
+      <h2 className="relative mt-5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-lg font-semibold text-[var(--ink)]">
         {title}
         {badge ? (
-          <span className="rounded-full border border-pink-200/60 bg-pink-50/80 px-2.5 py-0.5 text-[12px] font-semibold tracking-wide text-[#a34b3f]">{badge}</span>
+          <span className="rounded-full border border-pink-200/60 bg-pink-50/80 px-2.5 py-0.5 text-[12px] font-semibold tracking-wide text-[var(--coral-text)]">{badge}</span>
         ) : null}
       </h2>
-      <p className="relative mt-3 text-sm leading-7 text-[#6f7066]">{text}</p>
+      <p className="relative mt-3 text-sm leading-7 text-[var(--muted)]">{text}</p>
     </section>
   );
 }
@@ -147,7 +147,7 @@ function GroupHeader({ text }: { text: string }) {
   return (
     <div className="mb-6 mt-10 flex items-center gap-3">
       <span className="h-px flex-1 bg-[var(--line)]" />
-      <span className="text-base font-bold tracking-[.12em] text-[#292a27]">{text}</span>
+      <span className="text-base font-bold tracking-[.12em] text-[var(--ink)]">{text}</span>
       <span className="h-px flex-1 bg-[var(--line)]" />
     </div>
   );
@@ -178,12 +178,12 @@ export default function PrivacyPage() {
       </div>
       <div className="mt-10 flex flex-col items-center justify-between gap-3 rounded-[26px] border border-pink-100/70 bg-[var(--surface)] px-6 py-6 text-center sm:flex-row sm:text-left">
         <div>
-          <p className="text-sm font-medium text-[#292a27]">仍有关于隐私的问题？</p>
-          <p className="mt-1 text-xs text-[#67685f]">我们乐意说明每一个处理环节。</p>
+          <p className="text-sm font-medium text-[var(--ink)]">仍有关于隐私的问题？</p>
+          <p className="mt-1 text-xs text-[var(--muted)]">我们乐意说明每一个处理环节。</p>
         </div>
-        <a href="mailto:3181484805@qq.com" className="inline-flex min-h-11 items-center rounded-full bg-[var(--ink)] px-6 py-3 text-xs font-medium text-white shadow-[var(--neu-out-sm)] transition hover:bg-[var(--coral-deep)] hover:shadow-[var(--neu-out-hover)]">联系我们</a>
+        <a href="mailto:3181484805@qq.com" className="inline-flex min-h-11 items-center rounded-full bg-[var(--ink)] px-6 py-3 text-xs font-medium text-[var(--button-text)] shadow-[var(--neu-out-sm)] transition hover:bg-[var(--coral-deep)] hover:shadow-[var(--neu-out-hover)]">联系我们</a>
       </div>
-      <p className="mt-8 text-center text-xs tracking-wide text-[#6f7066]">最后更新：2026 年 12 月 2 日</p>
+      <p className="mt-8 text-center text-xs tracking-wide text-[var(--muted)]">最后更新：2026 年 12 月 2 日</p>
     </AppShell>
   );
 }

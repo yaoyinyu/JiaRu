@@ -192,7 +192,7 @@ function TextureSetStackCard({
               event.stopPropagation();
               handleApplyClick();
             }}
-            className="absolute left-1/2 top-0 z-20 -translate-x-1/2 rounded-full bg-[var(--coral)] px-3 py-1 text-[11px] font-medium text-white shadow-[var(--neu-out-sm)] transition hover:-translate-y-0.5 active:scale-95"
+            className="absolute left-1/2 top-0 z-20 -translate-x-1/2 rounded-full bg-[var(--coral)] px-3 py-1 text-[11px] font-medium text-[var(--button-text)] shadow-[var(--neu-out-sm)] transition hover:-translate-y-0.5 active:scale-95"
           >
             选择这套
           </button>
@@ -239,10 +239,10 @@ function TextureSetStackCard({
                       className="h-16 w-full object-contain drop-shadow-[0_1px_2px_var(--shadow-dark)]"
                     />
                   ) : (
-                    <span className="text-[12px] text-[#6f7066]">暂无纹理</span>
+                    <span className="text-[12px] text-[var(--muted)]">暂无纹理</span>
                   )}
                 </span>
-                <span className="mt-1 block truncate px-0.5 text-center text-[11px] font-medium text-[#67685f]">
+                <span className="mt-1 block truncate px-0.5 text-center text-[11px] font-medium text-[var(--muted)]">
                   {expanded ? FINGER_NAMES[index] : isCover ? set.name : ""}
                 </span>
               </span>
@@ -260,8 +260,8 @@ function TextureSetStackCard({
             }}
             className={`flex-1 rounded-xl px-2 py-2 text-[11px] font-medium transition-[transform,background-color,border-color,box-shadow,color] hover:-translate-y-0.5 active:scale-95 ${
               active
-                ? "bg-[var(--coral)] text-white shadow-[var(--neu-out-sm)]"
-                : "border border-pink-100 bg-[var(--surface)] text-[#ac5145] shadow-sm"
+                ? "bg-[var(--coral)] text-[var(--button-text)] shadow-[var(--neu-out-sm)]"
+                : "border border-pink-100 bg-[var(--surface)] text-[var(--coral-text)] shadow-sm"
             }`}
           >
             {active ? "已选择 · 重新选择" : "选择这套"}
@@ -272,7 +272,7 @@ function TextureSetStackCard({
               event.stopPropagation();
               expand();
             }}
-            className="flex-1 rounded-xl border border-pink-100 bg-[var(--surface)] px-2 py-2 text-[11px] text-[#6f7066] shadow-sm transition-[transform,background-color,border-color,box-shadow,color] hover:-translate-y-0.5 hover:text-[#ac5145] active:scale-95"
+            className="flex-1 rounded-xl border border-pink-100 bg-[var(--surface)] px-2 py-2 text-[11px] text-[var(--muted)] shadow-sm transition-[transform,background-color,border-color,box-shadow,color] hover:-translate-y-0.5 hover:text-[var(--coral-text)] active:scale-95"
           >
             查看单指
           </button>
@@ -340,7 +340,7 @@ export function TextureSetPicker({
 
   if (sets.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-pink-100 bg-pink-50/40 px-4 py-6 text-center text-sm text-[#6f7066]">
+      <div className="rounded-2xl border border-dashed border-pink-100 bg-pink-50/40 px-4 py-6 text-center text-sm text-[var(--muted)]">
         纹理套装准备中
       </div>
     );
@@ -378,8 +378,8 @@ export function TextureSetPicker({
           }}
           className={`h-11 w-full rounded-2xl text-sm font-medium transition-[transform,background-color,border-color,box-shadow,color] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 ${
             applyAllArmed
-              ? "bg-[#a34b3f] text-white shadow-[var(--neu-out-sm)]"
-              : "border border-pink-100 bg-[var(--surface)] text-[#67685f] shadow-sm hover:-translate-y-0.5 hover:text-[#ac5145]"
+              ? "bg-[var(--coral-text)] text-[var(--button-text)] shadow-[var(--neu-out-sm)]"
+              : "border border-pink-100 bg-[var(--surface)] text-[var(--muted)] shadow-sm hover:-translate-y-0.5 hover:text-[var(--coral-text)]"
           }`}
         >
           {applyAllArmed
@@ -393,7 +393,7 @@ export function TextureSetPicker({
             ；5 秒内再次点击确认，Esc、移开焦点或超时取消。
           </p>
         ) : applyAllDisabled ? (
-          <p className="mt-1.5 text-xs leading-5 text-[#6f7066]">
+          <p className="mt-1.5 text-xs leading-5 text-[var(--muted)]">
             {activeSet ? "暂无甲面框，请先识别或手动添加。" : "先在上方选择一套纹理。"}
           </p>
         ) : null}

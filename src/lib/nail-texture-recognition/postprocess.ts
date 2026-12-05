@@ -22,6 +22,8 @@ export interface PostprocessModelOutputsOptions {
   nmsThreshold?: number;
   preNmsTopK?: number;
   includeLowConfidenceCandidates?: boolean;
+  /** Retain continuous samples for the isolated AR display contour. */
+  includeMaskProbabilities?: boolean;
   /**
    * 直接提供已解析的检测行，跳过张量布局推断。
    * 两阶段路径必须走这个入口：重建的入选张量形状为 [1, 属性数, 入选数]，
@@ -104,6 +106,34 @@ export function flattenDetectionRows(tensor: ModelTensorLike): number[][] {
   return [];
 }
 
+/** Read dense channel-major outputs without allocating rejected prediction rows. */
+function readDenseRawCandidates(tensor: ModelTensorLike, scoreThreshold: number): RawDetectionCandidate[] | null {
+  const dims = tensor.dims;
+  if (!(tensor.data instanceof Float32Array) || dims?.length !== 3 || dims[0] !== 1) return null;
+  const [, attributes, predictions] = dims;
+  if (!Number.isSafeInteger(attributes) || !Number.isSafeInteger(predictions) ||
+      attributes < 5 || attributes > 256 || predictions <= attributes ||
+      tensor.data.length !== attributes * predictions) return null;
+  const values = tensor.data;
+  const result: RawDetectionCandidate[] = [];
+  for (let index = 0; index < predictions; index++) {
+    // Preserve flattenDetectionRows' Number(value) || 0 semantics and row order.
+    const score = Number(values[4 * predictions + index]) || 0;
+    if (!Number.isFinite(score) || !(score >= scoreThreshold)) continue;
+    const cx = Number(values[index]) || 0;
+    const cy = Number(values[predictions + index]) || 0;
+    const width = Number(values[2 * predictions + index]) || 0;
+    const length = Number(values[3 * predictions + index]) || 0;
+    if (![cx, cy, width, length].every(Number.isFinite) || width <= 0 || length <= 0) continue;
+    const coefficients: number[] = [];
+    for (let attribute = 5; attribute < attributes; attribute++) {
+      coefficients.push(Number(values[attribute * predictions + index]) || 0);
+    }
+    result.push({ id: `model-raw-${index + 1}`, cx, cy, width, length, score, coefficients });
+  }
+  return result;
+}
+
 function sigmoid(value: number): number {
   return 1 / (1 + Math.exp(-value));
 }
@@ -159,7 +189,8 @@ function decodeCandidateMask(
   coefficients: number[],
   preprocess: NailTexturePreprocessResult,
   maskThreshold: number,
-  modelBox: Pick<RawDetectionCandidate, "cx" | "cy" | "width" | "length">
+  modelBox: Pick<RawDetectionCandidate, "cx" | "cy" | "width" | "length">,
+  includeProbabilities = false,
 ): NailMask | undefined {
   const shape = decodePrototypeShape(prototypeTensor);
   if (!shape || coefficients.length === 0) return undefined;
@@ -185,6 +216,7 @@ function decodeCandidateMask(
   const outputWidth = contentMaxX - contentMinX;
   const outputHeight = contentMaxY - contentMinY;
   const binary = new Uint8Array(outputWidth * outputHeight);
+  const probabilities = includeProbabilities ? new Float32Array(binary.length) : undefined;
 
   const boxMinX = clamp(
     Math.floor(((modelBox.cx - modelBox.width / 2) / preprocess.inputSize) * width),
@@ -220,6 +252,7 @@ function decodeCandidateMask(
       const outputY = y - contentMinY;
       binary[outputY * outputWidth + outputX] =
         sigmoid(activation) >= maskThreshold ? 1 : 0;
+      if (probabilities) probabilities[outputY * outputWidth + outputX] = sigmoid(activation);
     }
   }
 
@@ -227,6 +260,7 @@ function decodeCandidateMask(
     width: outputWidth,
     height: outputHeight,
     data: binary,
+    ...(probabilities ? { probabilities } : {}),
     originX: 0,
     originY: 0,
     scale: Math.max(
@@ -412,7 +446,8 @@ export function postprocessNailTextureDetections(
   const maskThreshold = options.maskThreshold ?? 0.5;
   const nmsThreshold = options.nmsThreshold ?? 0.55;
   const preNmsTopK = Math.max(maxCandidates, options.preNmsTopK ?? 100);
-  const rows = providedRows
+  const denseCandidates = !providedRows && detectionTensor ? readDenseRawCandidates(detectionTensor, scoreThreshold) : null;
+  const rows = denseCandidates !== null ? [] : providedRows
     ? providedRows.map((row) => [
         row.cx,
         row.cy,
@@ -425,7 +460,7 @@ export function postprocessNailTextureDetections(
       ? flattenDetectionRows(detectionTensor)
       : [];
 
-  const rawCandidates = rows
+  const rawCandidates = (denseCandidates ?? rows
     .filter((row) => row.length >= 5)
     .map((row, index) => {
       const [cx, cy, width, length, score] = row;
@@ -448,7 +483,7 @@ export function postprocessNailTextureDetections(
       candidate.width > 0 &&
       candidate.length > 0 &&
       candidate.score >= scoreThreshold
-    )
+    ))
     .sort((left, right) => right.score - left.score)
     .slice(0, preNmsTopK);
 
@@ -467,7 +502,8 @@ export function postprocessNailTextureDetections(
               raw.coefficients,
               preprocess,
               maskThreshold,
-              raw
+              raw,
+              options.includeMaskProbabilities,
             )
           : undefined;
       const estimatedAngle = mask ? estimateMaskPrincipalAngle(mask) : null;

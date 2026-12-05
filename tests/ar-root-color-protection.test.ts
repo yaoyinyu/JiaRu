@@ -156,6 +156,40 @@ test("root color replacement skips pixels removed by the protected direct layer"
   assert.equal(guarded[center + 2], before[center + 2]);
 });
 
+test("root color replacement preserves boundary, second-ring and band-edge taper", () => {
+  const base = plane(15, 60);
+  const direct = plane(15, 60);
+  for (let y = 0; y < 60; y++) for (let x = 0; x < 15; x++) {
+    if (x === 0 || x === 14 || y === 37 || y === 50) {
+      base.data.set([200, 210, 220, 255], 4 * (y * 15 + x));
+    }
+  }
+  const before = base.data.slice();
+  const guarded = renderProtectedRootColors(base, direct, 40, () => new Float64Array([160, 170, 180]));
+  const rgbAt = (x: number, y: number) => Array.from(guarded.slice(4 * (y * 15 + x), 4 * (y * 15 + x) + 3));
+  assert.deepEqual(rgbAt(1, 44), [120, 130, 140]);
+  assert.deepEqual(rgbAt(2, 44), [140, 150, 160]);
+  assert.deepEqual(rgbAt(3, 44), [160, 170, 180]);
+  assert.deepEqual(rgbAt(13, 44), [120, 130, 140]);
+  assert.deepEqual(rgbAt(3, 49), [110, 120, 130]);
+  assert.deepEqual(rgbAt(3, 36), [100, 110, 120]);
+  for (let i = 3; i < guarded.length; i += 4) assert.equal(guarded[i], before[i]);
+  assert.deepEqual(base.data, before);
+});
+
+test("root color replacement limits colors beside an opaque pixel excluded by the direct mask", () => {
+  const base = plane(15, 60);
+  const direct = plane(15, 60);
+  direct.data[4 * (44 * 15 + 7) + 3] = 0;
+  base.data.set([80, 90, 100, 255], 4 * (44 * 15 + 6));
+  const guarded = renderProtectedRootColors(base, direct, 40, () => new Float64Array([160, 170, 180]));
+  const rgbAt = (x: number) => Array.from(guarded.slice(4 * (44 * 15 + x), 4 * (44 * 15 + x) + 3));
+  assert.deepEqual(rgbAt(3), [160, 170, 180]);
+  assert.deepEqual(rgbAt(4), [140, 150, 160]);
+  assert.deepEqual(rgbAt(5), [100, 110, 120]);
+  assert.deepEqual(rgbAt(6), [80, 90, 100]);
+});
+
 test("protected output blending is monotonic and rejects alpha drift", () => {
   const primary = plane(3, 3, [10, 20, 30, 255]);
   const extended = plane(3, 3, [30, 40, 50, 255]);
@@ -167,6 +201,20 @@ test("protected output blending is monotonic and rejects alpha drift", () => {
   assert.equal(blendProtectedRootOutputs(primary, extended, 0)[0], 10);
   assert.equal(blendProtectedRootOutputs(primary, extended, 1)[0], 30);
   extended.data[3] = 128;
+  assert.throws(() => blendProtectedRootOutputs(primary, extended, .5), /alpha_mismatch/u);
+});
+
+test("protected output blending keeps equal colors and checks their alpha before skipping them", () => {
+  const primary = plane(4, 3, [17, 81, 233, 255]);
+  const extended = plane(4, 3, [17, 81, 233, 255]);
+  extended.data.set([18, 77, 211, 255], 4 * 6);
+  const before = primary.data.slice();
+  const blended = blendProtectedRootOutputs(primary, extended, .5);
+  const expected = before.slice();
+  expected.set([18, 79, 222, 255], 4 * 6);
+  assert.deepEqual(blended, expected);
+  assert.deepEqual(primary.data, before);
+  extended.data[4 * 9 + 3] = 128;
   assert.throws(() => blendProtectedRootOutputs(primary, extended, .5), /alpha_mismatch/u);
 });
 

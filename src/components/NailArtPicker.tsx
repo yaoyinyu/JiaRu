@@ -1467,7 +1467,7 @@ export default function NailArtPicker({
             data-autofocus="confirm"
             onClick={() => void handleConfirm()}
             disabled={extracting || assignedCount === 0}
-            className="min-h-11 flex-1 rounded-2xl bg-pink-500 px-4 py-3 text-sm font-medium text-white hover:bg-pink-600 disabled:cursor-not-allowed disabled:opacity-50 lg:flex-none"
+            className="min-h-11 flex-1 rounded-2xl bg-pink-500 px-4 py-3 text-sm font-medium text-[var(--button-text)] hover:bg-pink-600 disabled:cursor-not-allowed disabled:opacity-50 lg:flex-none"
           >
             {extracting ? "正在提取…" : "提取所选纹理"}
           </button>
@@ -1509,7 +1509,7 @@ export default function NailArtPicker({
               </div>
             )}
             {!detecting && addingRegion && (
-              <div className="pointer-events-none absolute inset-x-3 top-3 rounded-2xl bg-pink-600/90 px-4 py-3 text-center text-sm text-white shadow-lg">
+              <div className="pointer-events-none absolute inset-x-3 top-3 rounded-2xl bg-pink-600/90 px-4 py-3 text-center text-sm text-[var(--button-text)] shadow-lg">
                 添加模式已开启：请在图片中逐个点击完整甲面
               </div>
             )}
@@ -1591,12 +1591,12 @@ export default function NailArtPicker({
               </div>
             ) : null}
             {error && (
-              <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-[var(--danger-text)]">
                 <p>{error}</p>
                 {!imgLoaded && (
                   <button
                     type="button"
-                    className="mt-2 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-medium text-rose-700 transition hover:bg-rose-100"
+                    className="mt-2 rounded-lg border border-rose-200 bg-[var(--surface-raised)] px-2.5 py-1 text-xs font-medium text-[var(--danger-text)] transition hover:bg-rose-100"
                     onClick={() => {
                       setImgLoaded(false);
                       setError(null);
@@ -1616,7 +1616,7 @@ export default function NailArtPicker({
           <div className="mt-4 flex flex-wrap gap-2">
             <button
               onClick={() => setAddingRegion((current) => !current)}
-              className={`rounded-full px-3 py-2 text-sm font-medium text-white ${
+              className={`rounded-full px-3 py-2 text-sm font-medium text-[var(--button-text)] ${
                 addingRegion
                   ? "bg-amber-500 hover:bg-amber-600"
                   : "bg-emerald-500 hover:bg-emerald-600"
@@ -1628,7 +1628,7 @@ export default function NailArtPicker({
 
           <div className="mt-5 space-y-4">
             <div>
-              <div className="mb-2 text-sm font-medium text-slate-900">甲面区域</div>
+              <div className="mb-2 text-sm font-medium text-[var(--ink)]">甲面区域</div>
               <div className="max-h-48 space-y-2 overflow-auto">
                 {regions.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-slate-200 px-3 py-4 text-sm text-slate-500">
@@ -1649,7 +1649,7 @@ export default function NailArtPicker({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <div className="text-sm font-medium text-slate-900">
+                          <div className="text-sm font-medium text-[var(--ink)]">
                             区域 {index + 1}
                           </div>
                           <span
@@ -1720,7 +1720,7 @@ export default function NailArtPicker({
             {selectedRegion && (
               <>
                 <div>
-                  <div className="mb-2 text-sm font-medium text-slate-900">调整所选区域</div>
+                  <div className="mb-2 text-sm font-medium text-[var(--ink)]">调整所选区域</div>
                   <div className="grid grid-cols-3 gap-2 text-sm">
                     <button onClick={() => nudgeSelected(0, -8)} className="rounded-xl border border-slate-200 px-3 py-2 hover:bg-slate-50">上移</button>
                     <button onClick={() => rotateSelected(-8)} className="rounded-xl border border-slate-200 px-3 py-2 hover:bg-slate-50">逆时针</button>
@@ -1735,12 +1735,12 @@ export default function NailArtPicker({
                   <div className="mt-2 flex gap-2">
                     <button onClick={() => rotateSelected(180)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50">旋转180°</button>
                     <button onClick={() => resizeSelected(0, -6)} className="rounded-xl border border-slate-200 px-3 py-2 text-sm hover:bg-slate-50">缩窄</button>
-                    <button onClick={removeSelected} className="rounded-xl border border-rose-200 px-3 py-2 text-sm text-rose-600 hover:bg-rose-50">删除</button>
+                    <button onClick={removeSelected} className="rounded-xl border border-rose-200 px-3 py-2 text-sm text-[var(--danger-text)] hover:bg-rose-50">删除</button>
                   </div>
                 </div>
 
                 <div>
-                  <div className="mb-2 text-sm font-medium text-slate-900">分配到手指</div>
+                  <div className="mb-2 text-sm font-medium text-[var(--ink)]">分配到手指</div>
                   <div className="grid grid-cols-2 gap-2">
                     {FINGER_NAMES.map((label, finger) => {
                       const taken = regions.some(
@@ -1767,7 +1767,7 @@ export default function NailArtPicker({
                 </div>
 
                 <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-                  <div className="font-medium text-slate-900">质量检查</div>
+                  <div className="font-medium text-[var(--ink)]">质量检查</div>
                   <div>{selectedQualitySummary?.title}</div>
                   {selectedQualitySummary?.messages.length ? (
                     <ul className="list-disc space-y-1 pl-5">
@@ -1780,7 +1780,7 @@ export default function NailArtPicker({
                   )}
                   {selectedExtractionSummary && (
                     <details className="pt-2">
-                      <summary className="cursor-pointer select-none font-medium text-slate-900">
+                      <summary className="cursor-pointer select-none font-medium text-[var(--ink)]">
                         最近一次提取诊断（技术详情）
                       </summary>
                       <div className="mt-1">{selectedExtractionSummary.title}</div>

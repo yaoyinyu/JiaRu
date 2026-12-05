@@ -4,6 +4,8 @@ import {
   computeFingerNailOrientation,
   computeHandDorsumNormal,
   NAIL_FACING_COS,
+  type FingerJointPoints,
+  type OrientationCoordinateScale,
   type Vec3,
 } from "../src/lib/ar-nail-orientation.ts";
 import { computeNailGeometry, NAIL_DIPS, NAIL_PIPS, NAIL_TIPS, type NailLandmark } from "../src/lib/nail-geometry.ts";
@@ -28,6 +30,25 @@ function openHand(): NailLandmark[] {
   points[NAIL_DIPS[2]] = { x: 0.5, y: 0.35, z: 0 };
   points[NAIL_TIPS[2]] = { x: 0.5, y: 0.25, z: 0 };
   return points;
+}
+
+function near(actual: number, expected: number, message = "", tolerance = 1e-9) {
+  assert.ok(Math.abs(actual - expected) < tolerance, `${message}: ${actual} ≈ ${expected}`);
+}
+
+function nearVector(actual: Vec3, expected: Vec3) {
+  near(actual.x, expected.x, "x");
+  near(actual.y, expected.y, "y");
+  near(actual.z, expected.z, "z");
+}
+
+function mapJoints(points: FingerJointPoints, map: (point: NailLandmark) => NailLandmark): FingerJointPoints {
+  return {
+    tip: map(points.tip),
+    dip: map(points.dip),
+    pip: map(points.pip),
+    mcp: points.mcp ? map(points.mcp) : undefined,
+  };
 }
 
 test("手背法向符号随全局朝向定向", () => {
@@ -102,6 +123,194 @@ test("比耶蜷曲指（约90°侧缘）：edge-on 交佐证信号", () => {
   assert.equal(fo.facingCamera, false);
   assert.equal(fo.edgeOn, true);
   assert.ok(Math.abs(fo.nailNormal.z) <= NAIL_FACING_COS);
+});
+
+test("仅PIP回蜷120°、DIP共线：仍传递掌面法向并识别朝镜头甲面", () => {
+  const middle = { x: 0, y: 0.05, z: -Math.sqrt(3) * 0.05 };
+  const fo = computeFingerNailOrientation(
+    joints(middle, middle, { x: 0, y: -0.1, z: 0 }),
+    { x: 0, y: 0, z: 1 },
+    Z,
+  );
+  assert.ok(fo);
+  near(fo.curl, 2 * Math.PI / 3);
+  nearVector(fo.nailNormal, { x: 0, y: -Math.sqrt(3) / 2, z: -0.5 });
+  assert.equal(fo.facingCamera, true);
+});
+
+test("仅PIP弯曲90°、DIP共线：侧缘仍保守保留", () => {
+  const middle = { x: 0, y: 0, z: 0.1 };
+  const fo = computeFingerNailOrientation(
+    joints(middle, middle, { x: 0, y: -0.1, z: 0 }),
+    { x: 0, y: 0, z: -1 },
+    Z,
+  );
+  assert.ok(fo);
+  near(fo.curl, Math.PI / 2);
+  assert.equal(fo.facingCamera, false);
+  assert.equal(fo.edgeOn, true);
+});
+
+test("PIP与DIP反向弯曲：法向旋转抵消，累计角仍保留两次关节运动", () => {
+  const straight = { x: 0, y: -0.1, z: 0 };
+  const fo = computeFingerNailOrientation(
+    joints({ x: 0, y: -0.05, z: Math.sqrt(3) * 0.05 }, straight, straight),
+    { x: 0, y: 0, z: 1 },
+    Z,
+  );
+  assert.ok(fo);
+  near(fo.curl, 2 * Math.PI / 3);
+  nearVector(fo.nailNormal, { x: 0, y: 0, z: 1 });
+  assert.equal(fo.facingCamera, false);
+  assert.equal(fo.edgeOn, false);
+});
+
+test("关节不同旋转轴：法向依次通过PIP和DIP旋转", () => {
+  const fo = computeFingerNailOrientation(
+    joints({ x: 0.1, y: 0, z: 0 }, { x: 0, y: 0, z: 0.1 }, { x: 0, y: -0.1, z: 0 }),
+    { x: 0, y: 0, z: -1 },
+    Z,
+  );
+  assert.ok(fo);
+  nearVector(fo.nailNormal, { x: 1, y: 0, z: 0 });
+  near(fo.curl, Math.PI);
+  assert.equal(fo.edgeOn, true);
+});
+
+test("缺省MCP只应用DIP；法向非单位输入归一化，缺省z按平面处理", () => {
+  const fo = computeFingerNailOrientation(
+    { pip: { x: 0.5, y: 0.5 }, dip: { x: 0.5, y: 0.4 }, tip: { x: 0.5, y: 0.3 } },
+    { x: 0, y: 0, z: -7 },
+    { x: 1000, y: 1000, z: 1000 },
+  );
+  assert.ok(fo);
+  near(fo.curl, 0);
+  nearVector(fo.nailNormal, { x: 0, y: 0, z: -1 });
+  near(fo.distal2DLength, 100);
+  near(fo.distal3DLength, 100);
+});
+
+test("三轴统一缩放从微小到像素量级保持角度、法向、朝向与方向", () => {
+  const points = joints(
+    { x: 0.01, y: -0.1, z: 0.03 },
+    { x: 0.03, y: -0.05, z: 0.08 },
+    { x: 0.01, y: -0.1, z: 0 },
+  );
+  const normal = { x: 0, y: 0, z: -1 };
+  const expected = computeFingerNailOrientation(points, normal, 1);
+  assert.ok(expected);
+  for (const scale of [1e-12, 0.01, 1, 1000, 1e9]) {
+    for (const contract of [scale, { x: scale, y: scale, z: scale }]) {
+      const actual = computeFingerNailOrientation(points, normal, contract);
+      assert.ok(actual);
+      nearVector(actual.nailNormal, expected.nailNormal);
+      near(actual.curl, expected.curl);
+      near(actual.distal2D.x, expected.distal2D.x);
+      near(actual.distal2D.y, expected.distal2D.y);
+      near(actual.distal3DLength / scale, expected.distal3DLength);
+      assert.equal(actual.facingCamera, expected.facingCamera);
+    }
+    const hand = openHand();
+    const actualHand = computeHandDorsumNormal(hand, "dorsum", -0.01, scale);
+    assert.ok(actualHand);
+    nearVector(actualHand, { x: 0, y: 0, z: -1 });
+  }
+});
+
+test("真实cover调用的三轴尺度：横竖视频与画布比例变化保持同一物理手形", () => {
+  // 物理点以视频中心为原点；z仍按源视频宽归一化，x/y已映射到cover画布。
+  const physical = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }));
+  physical[0] = { x: 0, y: 120, z: -20 };
+  physical[5] = { x: -70, y: 20, z: 15 };
+  physical[9] = { x: 0, y: 0, z: 5 };
+  physical[17] = { x: 70, y: 20, z: -10 };
+  physical[10] = { x: 0, y: -40, z: 10 };
+  physical[11] = { x: 10, y: -65, z: 40 };
+  physical[12] = { x: 20, y: -60, z: 75 };
+  const encode = (width: number, height: number, videoWidth: number, cover: number) => (
+    point: NailLandmark,
+  ): NailLandmark => ({
+    x: 0.5 + point.x * cover / width,
+    y: 0.5 + point.y * cover / height,
+    z: (point.z ?? 0) / videoWidth,
+  });
+  const reference = physical.map(encode(1000, 1000, 1000, 1));
+  const normal = computeHandDorsumNormal(reference, "palm", 0.01, 1000);
+  assert.ok(normal);
+  const referenceJoints = { mcp: reference[9], pip: reference[10], dip: reference[11], tip: reference[12] };
+  const expected = computeFingerNailOrientation(referenceJoints, normal, 1000);
+  assert.ok(expected);
+  for (const [vw, vh, cw, ch] of [
+    [1920, 1080, 390, 844], [1080, 1920, 844, 390], [1280, 1280, 512, 512],
+    [1920, 1080, 844, 390], [1080, 1920, 390, 844],
+  ]) {
+    const cover = Math.max(cw / vw, ch / vh);
+    const lm = physical.map(encode(cw, ch, vw, cover));
+    const scale = { x: cw, y: ch, z: vw * cover };
+    const actualNormal = computeHandDorsumNormal(lm, "palm", 0.01, scale);
+    assert.ok(actualNormal);
+    nearVector(actualNormal, normal);
+    const actual = computeFingerNailOrientation(
+      { mcp: lm[9], pip: lm[10], dip: lm[11], tip: lm[12] }, actualNormal, scale,
+    );
+    assert.ok(actual);
+    nearVector(actual.nailNormal, expected.nailNormal);
+    near(actual.curl, expected.curl);
+    near(actual.distal3DLength / cover, expected.distal3DLength);
+    near(actual.distal2DLength / cover, expected.distal2DLength);
+    assert.equal(actual.facingCamera, expected.facingCamera);
+    assert.equal(actual.edgeOn, expected.edgeOn);
+  }
+});
+
+test("退化骨段与反向共线180°缺少唯一旋转轴时返回null", () => {
+  const straight = { x: 0, y: -0.1, z: 0 };
+  const normal = { x: 0, y: 0, z: -1 };
+  for (const points of [
+    joints(straight, { x: 0, y: 0, z: 0 }, straight),
+    joints({ x: 0, y: 0, z: 0 }, straight, straight),
+    joints(straight, straight, { x: 0, y: 0, z: 0 }),
+    joints(straight, { x: 0, y: 0.1, z: 0 }, straight),
+    joints(straight, straight, { x: 0, y: 0.1, z: 0 }),
+  ]) {
+    assert.equal(computeFingerNailOrientation(points, normal, 1000), null);
+  }
+  const hand = openHand();
+  hand[9] = { x: 0.5, y: 0.58, z: 0 };
+  hand[0] = { x: 0.5, y: 0.58, z: 0 };
+  assert.equal(computeHandDorsumNormal(hand, "dorsum", -0.01, 1000), null);
+  hand[0] = { x: 0.4, y: 0.58, z: 0 };
+  assert.equal(computeHandDorsumNormal(hand, "dorsum", -0.01, 1000), null);
+});
+
+test("无效尺度、坐标与法向返回null，避免NaN进入可见性状态", () => {
+  const straight = { x: 0, y: -0.1, z: 0 };
+  const points = joints(straight, straight, straight);
+  const normal = { x: 0, y: 0, z: -1 };
+  const badScales: OrientationCoordinateScale[] = [0, -1, NaN, Infinity,
+    { x: 1000, y: 0, z: 1000 }, { x: NaN, y: 1000, z: 1000 },
+    { x: 1000, y: 1000, z: Infinity }];
+  for (const scale of badScales) {
+    assert.equal(computeFingerNailOrientation(points, normal, scale), null);
+    assert.equal(computeHandDorsumNormal(openHand(), "dorsum", -0.01, scale), null);
+  }
+  for (const bad of [NaN, Infinity, -Infinity]) {
+    for (const key of ["x", "y", "z"] as const) {
+      for (const joint of ["tip", "dip", "pip", "mcp"] as const) {
+        const invalid = mapJoints(points, point => ({ ...point }));
+        invalid[joint] = { ...invalid[joint]!, [key]: bad };
+        assert.equal(computeFingerNailOrientation(invalid, normal, 1000), null);
+      }
+      assert.equal(computeFingerNailOrientation(points, { ...normal, [key]: bad }, 1000), null);
+      for (const index of [0, 5, 9, 17]) {
+        const invalidHand = openHand();
+        invalidHand[index] = { ...invalidHand[index], [key]: bad };
+        assert.equal(computeHandDorsumNormal(invalidHand, "dorsum", -0.01, 1000), null);
+      }
+    }
+    assert.equal(computeHandDorsumNormal(openHand(), "ambiguous", bad, 1000), null);
+  }
+  assert.equal(computeFingerNailOrientation(points, { x: 0, y: 0, z: 0 }, 1000), null);
 });
 
 test("蜷曲几何分支：横轴垂直远端2D轴、横向投影按朝镜头因子收紧", () => {

@@ -77,3 +77,49 @@ test("releasing an old stream leaves the currently attached stream intact", () =
   assert.equal(video.srcObject, stream);
   current.close();
 });
+
+test("initialization completion keeps the active camera session open", async () => {
+  const video = new TestVideo();
+  const session = createArCameraSession(video as unknown as HTMLVideoElement);
+  let stops = 0;
+  const stream = testStream(() => { stops++; });
+  session.attachStream(stream);
+  assert.equal(await session.waitForTask(Promise.resolve("ready"), 1000, "timeout"), "ready");
+  assert.equal(session.signal.aborted, false);
+  assert.equal(video.srcObject, stream);
+  assert.equal(stops, 0);
+  session.close();
+});
+
+test("cancelling initialization rejects immediately and ignores late completion", async () => {
+  const video = new TestVideo();
+  const session = createArCameraSession(video as unknown as HTMLVideoElement);
+  let finish!: (value: string) => void;
+  let stops = 0;
+  session.attachStream(testStream(() => { stops++; }));
+  const pending = session.waitForTask(new Promise<string>(resolve => { finish = resolve; }), 1000, "timeout");
+  session.close();
+  await assert.rejects(pending, { name: "AbortError" });
+  finish("late");
+  await Promise.resolve();
+  assert.equal(video.srcObject, null);
+  assert.equal(stops, 1);
+});
+
+test("initialization timeout remains bounded and observes a later rejection", async () => {
+  const video = new TestVideo();
+  const session = createArCameraSession(video as unknown as HTMLVideoElement);
+  let fail!: (reason: Error) => void;
+  const task = new Promise<void>((_resolve, reject) => { fail = reject; });
+  await assert.rejects(session.waitForTask(task, 1, "initialization timeout"), /initialization timeout/);
+  session.close();
+  fail(new Error("late initialization failure"));
+  await Promise.resolve();
+  assert.equal(session.signal.aborted, true);
+});
+
+test("an already closed session also observes a rejected initialization task", async () => {
+  const session = createArCameraSession(new TestVideo() as unknown as HTMLVideoElement);
+  session.close();
+  await assert.rejects(session.waitForTask(Promise.reject(new Error("late task")), 1000, "timeout"), { name: "AbortError" });
+});

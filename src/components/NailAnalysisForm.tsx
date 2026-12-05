@@ -56,8 +56,8 @@ const CONDITION_OPTIONS: ReadonlyArray<{ value: NailCondition; label: string }> 
 const UNSET = "";
 
 const fieldClass =
-  "min-h-11 w-full rounded-2xl bg-[var(--surface)] px-3 py-2 text-sm text-[#292a27] shadow-sm outline-none transition focus:border-[#ac5145]";
-const labelClass = "mb-1.5 block text-xs font-medium text-[#67685f]";
+  "min-h-11 w-full rounded-2xl bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] shadow-sm outline-none transition focus:border-[var(--coral)]";
+const labelClass = "mb-1.5 block text-xs font-medium text-[var(--muted)]";
 
 interface NailAnalysisFormProps {
   value: UserScenario;

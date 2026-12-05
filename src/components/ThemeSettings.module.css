@@ -1,0 +1,29 @@
+.section {
+  display: grid;
+  gap: 18px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: var(--neu-out-md);
+  width: min(100%, 42rem);
+  margin: 20px auto 0;
+}
+
+.heading h2 {
+  margin: 0 0 5px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.heading p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+@media (min-width: 768px) {
+  .section { display: none; }
+}

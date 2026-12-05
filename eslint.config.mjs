@@ -29,6 +29,7 @@ const eslintConfig = defineConfig([
     "dev-log/**",
     // 本地冻结证据与一次性审核脚本单独验真，不作为业务lint输入。
     "model/reviews/**",
+    "model/reports/**",
     "model/training/oneoff/**",
     "scripts/**",
     "public/vendor/**",
@@ -40,6 +41,32 @@ const eslintConfig = defineConfig([
     // 真实警告淹没在噪音里。这里与 .gitignore 边界对齐。
     "output/**",
     ".backup-consumer-*/**",
+    // 同上口径的其余 .gitignore 隔离目录（2026-12-05 实测）：
+    // 根临时工作目录 `.tmp/` 累积 21356 个实验脚本与构建产物，单独贡献 197491 条问题，
+    // 让全量 `npm run lint` 退出码 1；`model/reports/` 下个别目录权限异常时还会让
+    // ESLint 直接 EPERM 崩溃（退出码 2）。两者都不入库，忽略后本机门禁恢复可用。
+    ".tmp/**",
+    ".tmp-test/**",
+    "test-results/**",
+    "playwright-report/**",
+    ".playwright-cli/**",
+    ".playwright-tmp/**",
+    "coverage/**",
+    "data/**",
+    "certificates/**",
+    "Ultralytics/**",
+    "runs/**",
+    "review-temp/**",
+    "weights/**",
+    "model/exports/**",
+    "model/experiments/**",
+    "model/debug/**",
+    // 本机 Python 环境与依赖目录（含第三方库自带前端脚本），同由 .gitignore 隔离。
+    ".venv*/**",
+    ".deps-*/**",
+    ".uv-python/**",
+    ".uv-cache/**",
+    ".py313/**",
   ]),
 ]);
 

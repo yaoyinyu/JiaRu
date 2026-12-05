@@ -44,14 +44,19 @@
   box-shadow: inset 5px 5px 10px var(--shadow-dark), inset -5px -5px 10px var(--shadow-light);
 }
 
+.rowOn .track {
+  background: var(--coral);
+  box-shadow: var(--toggle-on-shadow);
+}
+
+:global([data-theme="dark"]) .track {
+  outline: 1px solid var(--line-strong);
+  outline-offset: -1px;
+}
+
 .row:focus-within .track {
   outline: 2px solid var(--coral);
   outline-offset: 3px;
-}
-
-.rowOn .track {
-  background: var(--coral);
-  box-shadow: 2px 2px 5px rgba(172, 81, 69, .35), -2px -2px 5px rgba(255, 253, 248, .5);
 }
 
 .knob {

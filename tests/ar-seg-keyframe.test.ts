@@ -5,7 +5,11 @@ import {
   instanceMatchesTip,
   shouldScheduleKeyframe,
   updateSegHits,
+  assignArSegInstancesToFingers,
+  buildArSegFingerTargets,
+  type ArSegFingerTarget,
 } from "../src/lib/ar-seg-keyframe.ts";
+import type { ArSegMask } from "../src/lib/ar-seg-mask.ts";
 
 const inst = (cx: number, cy: number, w = 0.05, h = 0.08, score = 0.8) => ({ cx, cy, w, h, angle: 0, score });
 
@@ -22,6 +26,8 @@ test("关键帧调度：间隔不足或在途时不调度", () => {
   assert.equal(shouldScheduleKeyframe(1000, 0, 400, false), true);
   assert.equal(shouldScheduleKeyframe(300, 0, 400, false), false);
   assert.equal(shouldScheduleKeyframe(1000, 0, 400, true), false);
+  assert.equal(shouldScheduleKeyframe(1001, 1000, 0, false), true);
+  assert.equal(shouldScheduleKeyframe(1001, 1000, 0, true), false);
 });
 
 test("命中置 hit 并重置滞回；未命中递减保持后清除", () => {
@@ -52,4 +58,116 @@ test("兜底槽位按水平位置左→右分配并剔除低分", () => {
 test("无关键点手指不产生条目", () => {
   const hits = updateSegHits({}, {}, [inst(0.5, 0.5)], 0.06, 3);
   assert.deepEqual(hits, {});
+});
+
+function pixelMask(cx: number, cy: number, width = 8, height = 8): ArSegMask {
+  return {
+    width, height, data: new Uint8Array(width * height).fill(1),
+    originX: cx - width / 2, originY: cy - height / 2, scaleX: 1, scaleY: 1,
+    sourceWidth: 1000, sourceHeight: 500,
+  };
+}
+
+function target(bindingId = "hand-a", fingerId = 0, x = 0.5, y = 0.5): ArSegFingerTarget {
+  return { bindingId, fingerId, tip: { x, y }, base: { x, y: y + 0.08 } };
+}
+
+const sourceOptions = { sourceWidth: 1000, sourceHeight: 500 };
+const maskedInstance = (cx: number, cy: number) => ({ ...inst(cx, cy), mask: pixelMask(cx * 1000, cy * 500) });
+
+test("新关联使用真正五枚TIP并按手绑定，包含拇指", () => {
+  const landmarks = Array.from({ length: 21 }, (_, index) => ({ x: index / 100, y: index / 200 }));
+  const targets = buildArSegFingerTargets([{ bindingId: "a", landmarks }, { bindingId: "b", landmarks }]);
+  assert.equal(targets.length, 10);
+  assert.deepEqual(targets.slice(0, 5).map(item => item.tip.x), [0.04, 0.08, 0.12, 0.16, 0.2]);
+  assert.deepEqual(targets.slice(0, 5).map(item => item.base.x), [0.03, 0.07, 0.11, 0.15, 0.19]);
+  assert.deepEqual(targets.map(item => item.bindingId), [...Array(5).fill("a"), ...Array(5).fill("b")]);
+  landmarks[4].x = 0.9;
+  assert.equal(targets[0].tip.x, 0.04);
+});
+
+test("重复手绑定和无效关键点不会建立分割指位", () => {
+  const landmarks = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5 }));
+  assert.deepEqual(buildArSegFingerTargets([{ bindingId: "a", landmarks }, { bindingId: "a", landmarks }]), []);
+  assert.deepEqual(buildArSegFingerTargets([{ bindingId: "a", landmarks: [] }]), []);
+  landmarks[20].x = NaN;
+  assert.deepEqual(buildArSegFingerTargets([{ bindingId: "a", landmarks }]), []);
+});
+
+test("无实际mask及空mask都不给自动逐指正证据", () => {
+  assert.deepEqual(assignArSegInstancesToFingers([target()], [inst(0.5, 0.5)], sourceOptions), []);
+  const empty = maskedInstance(0.5, 0.5);
+  empty.mask.data.fill(0);
+  assert.deepEqual(assignArSegInstancesToFingers([target()], [empty], sourceOptions), []);
+});
+
+test("两手实例顺序交换仍按binding和真实指位关联", () => {
+  const targets = [target("left", 4, 0.2), target("right", 0, 0.8)];
+  const result = assignArSegInstancesToFingers(targets, [maskedInstance(0.8, 0.5), maskedInstance(0.2, 0.5)], sourceOptions);
+  assert.deepEqual(result.map(item => [item.bindingId, item.fingerId, item.instanceIndex]), [["left", 4, 1], ["right", 0, 0]]);
+});
+
+test("一个实例只分配给最接近的一指", () => {
+  const result = assignArSegInstancesToFingers(
+    [target("a", 0, 0.5), target("a", 1, 0.53)], [maskedInstance(0.5, 0.5)], sourceOptions,
+  );
+  assert.equal(result.length, 1);
+  assert.equal(result[0].fingerId, 0);
+});
+
+test("两指等距争用或两枚重合mask的歧义保持拒贴", () => {
+  assert.deepEqual(assignArSegInstancesToFingers(
+    [target("a", 0), target("b", 0)], [maskedInstance(0.5, 0.5)], sourceOptions,
+  ), []);
+  assert.deepEqual(assignArSegInstancesToFingers(
+    [target()], [maskedInstance(0.5, 0.5), maskedInstance(0.5, 0.5)], sourceOptions,
+  ), []);
+});
+
+test("同一指有多个候选时只选择一个真实局部mask", () => {
+  const result = assignArSegInstancesToFingers([target()], [maskedInstance(0.5, 0.5), maskedInstance(0.53, 0.5)], sourceOptions);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].instanceIndex, 0);
+});
+
+test("矩形靠近指尖但真实前景远离时拒绝", () => {
+  const misleading = { ...inst(0.5, 0.5, 0.3, 0.3), mask: pixelMask(800, 100) };
+  assert.equal(instanceMatchesTip(misleading, target().tip, 0.06), true);
+  assert.deepEqual(assignArSegInstancesToFingers([target()], [misleading], sourceOptions), []);
+});
+
+test("前景在长延长甲方向时仍可关联，甲面在末节后方时拒绝", () => {
+  // A long nail includes its visible root near TIP as well as the extension.
+  const long = { ...inst(0.5, 0.46, 0.008, 0.128), mask: pixelMask(500, 230, 8, 64) };
+  assert.equal(assignArSegInstancesToFingers([target()], [long], sourceOptions).length, 1);
+  assert.deepEqual(assignArSegInstancesToFingers([target()], [maskedInstance(0.5, 0.65)], sourceOptions), []);
+});
+
+test("重复指位、错源尺寸及退化末节不产生归属", () => {
+  const instance = maskedInstance(0.5, 0.5);
+  assert.deepEqual(assignArSegInstancesToFingers([target(), target()], [instance], sourceOptions), []);
+  assert.deepEqual(assignArSegInstancesToFingers([target()], [instance], { ...sourceOptions, sourceWidth: 500 }), []);
+  const degenerate = target();
+  degenerate.base = { ...degenerate.tip };
+  assert.deepEqual(assignArSegInstancesToFingers([degenerate], [instance], sourceOptions), []);
+});
+
+test("自动分割关联是确定且一对一的", () => {
+  const targets = [target("a", 0, 0.2), target("a", 1, 0.4), target("b", 4, 0.8)];
+  const instances = [maskedInstance(0.8, 0.5), maskedInstance(0.2, 0.5), maskedInstance(0.4, 0.5)];
+  const first = assignArSegInstancesToFingers(targets, instances, sourceOptions);
+  assert.deepEqual(assignArSegInstancesToFingers(targets, instances, sourceOptions), first);
+  assert.equal(first.length, 3);
+  assert.equal(new Set(first.map(item => item.instanceIndex)).size, 3);
+  assert.equal(new Set(first.map(item => `${item.bindingId}:${item.fingerId}`)).size, 3);
+});
+
+test("两手十指容量各自归属，检测水平顺序不决定手指", () => {
+  const targets = Array.from({ length: 10 }, (_, index) => target(
+    index < 5 ? "a" : "b", index % 5, 0.1 + index % 5 * 0.18, index < 5 ? 0.25 : 0.75,
+  ));
+  const instances = targets.map(item => maskedInstance(item.tip.x, item.tip.y)).reverse();
+  const result = assignArSegInstancesToFingers(targets, instances, sourceOptions);
+  assert.equal(result.length, 10);
+  assert.deepEqual(result.map(item => item.instanceIndex), [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
 });

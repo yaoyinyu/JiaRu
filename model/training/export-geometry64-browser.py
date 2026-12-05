@@ -61,10 +61,10 @@ class StageAExport(nn.Module):
         return det, proto
 
 
-def build_stage_b_wrapper(geometry_module, context_module):
+def build_stage_b_wrapper(geometry_module, context_module, stage_b_weights_path: Path):
     """与 NativeGeometryRadialRefiner.forward_with_radius 等价；angle_bins/distance 留宿主。"""
     refiner = geometry_module.NativeGeometryRadialRefiner()
-    state = torch.load(DEFAULT_STAGE_B, map_location="cpu", weights_only=True)
+    state = torch.load(stage_b_weights_path, map_location="cpu", weights_only=True)
     refiner.load_state_dict(state, strict=True)
     refiner.eval()
     base = refiner.base
@@ -288,7 +288,7 @@ def main():
     # ── Stage B ──
     stage_b_sha = sha256_file(args.stage_b)
     print(f"stageB source: {args.stage_b} sha256={stage_b_sha}")
-    wrapper, refiner = build_stage_b_wrapper(geometry_module, context_module)
+    wrapper, refiner = build_stage_b_wrapper(geometry_module, context_module, args.stage_b)
     strip0, radii0 = synthetic_stage_b_inputs(count=1)[0]
     stage_b_path = args.output_dir / "stage-b-radius-presence-fp32.onnx"
     torch.onnx.export(wrapper, (torch.from_numpy(strip0), torch.from_numpy(radii0)),

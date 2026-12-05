@@ -46,8 +46,8 @@ const SEGMENT_CLASS = (active: boolean, disabledChip = false) =>
     active
       ? "bg-[var(--coral-soft)] text-[var(--coral-deep)] shadow-[var(--neu-out-sm)]"
       : disabledChip
-        ? "cursor-not-allowed text-[#b9b3a8]"
-        : "text-[#67685f] hover:text-[var(--coral-text)] hover:bg-[#e7e1d8]/80",
+        ? "cursor-not-allowed text-[var(--muted)]"
+        : "text-[var(--muted)] hover:text-[var(--coral-text)] hover:bg-[var(--line)]/80",
   ]
     .filter(Boolean)
     .join(" ");
@@ -59,7 +59,7 @@ const BACKEND_CLASS = (active: boolean) =>
     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--coral)]",
     active
       ? "bg-[var(--coral-soft)] text-[var(--coral-deep)] shadow-[var(--neu-out-sm)]"
-      : "text-[#67685f] hover:bg-[#e7e1d8]/80 hover:text-[var(--coral-text)]",
+      : "text-[var(--muted)] hover:bg-[var(--line)]/80 hover:text-[var(--coral-text)]",
   ].join(" ");
 
 function LockGlyph() {
@@ -114,11 +114,11 @@ export function NailDetectModeSwitch({
 
   return (
     <div className="flex flex-wrap items-center gap-2.5">
-      <p className="text-xs font-medium text-[#67685f]">识别模式</p>
+      <p className="text-xs font-medium text-[var(--muted)]">识别模式</p>
       <div
         role="group"
         aria-label="识别模式"
-        className="inline-flex items-center gap-1 rounded-full border border-pink-100/80 bg-[#efece6]/70 p-1 shadow-[var(--neu-in-sm)]"
+        className="inline-flex items-center gap-1 rounded-full border border-pink-100/80 bg-[var(--surface)]/70 p-1 shadow-[var(--neu-in-sm)]"
       >
         <button
           type="button"
@@ -144,7 +144,7 @@ export function NailDetectModeSwitch({
         <div
           role="group"
           aria-label="云端识别后端"
-          className="inline-flex items-center gap-1 rounded-full bg-[#efece6]/50 px-1 py-0.5"
+          className="inline-flex items-center gap-1 rounded-full bg-[var(--surface)]/50 px-1 py-0.5"
         >
           <button
             type="button"
@@ -175,7 +175,7 @@ export function NailDetectModeSwitch({
             <button
               type="button"
               onClick={() => setConsentOpen(false)}
-              className="inline-flex min-h-11 items-center rounded-full border border-pink-100 bg-pink-50/65 px-4 text-xs font-medium text-[#a34b3f] transition hover:bg-[var(--surface)]"
+              className="inline-flex min-h-11 items-center rounded-full border border-pink-100 bg-pink-50/65 px-4 text-xs font-medium text-[var(--coral-text)] transition hover:bg-[var(--surface)]"
             >
               取消
             </button>
@@ -189,7 +189,7 @@ export function NailDetectModeSwitch({
           </div>
         }
       >
-        <ul className="grid gap-2 text-sm leading-6 text-[#67685f]">
+        <ul className="grid gap-2 text-sm leading-6 text-[var(--muted)]">
           <li>· 选择云端后，当前照片将上传至所选云端服务，仅用于本次甲面定位。</li>
           <li>· 照片不用于训练、不长期留存；结果为低置信候选，须逐指确认。</li>
           <li>· 本地模式始终在本机完成；本说明只需确认一次。</li>

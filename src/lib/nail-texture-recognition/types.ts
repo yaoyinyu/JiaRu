@@ -13,6 +13,8 @@ export interface NailMask {
   alpha?: Uint8ClampedArray;
   /** 产品层亚像素覆盖率（0..255），与原始二值几何独立保存。 */
   coverageAlpha?: Uint8ClampedArray;
+  /** Opt-in Stage-A contour samples at prototype pixel centers; binary geometry stays unchanged. */
+  probabilities?: Float32Array;
 }
 
 export type NailTextureModelBackend = "webgpu" | "wasm" | "fallback";

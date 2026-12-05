@@ -21,10 +21,10 @@ const cancelButtonClass =
   "min-h-11 rounded-xl border border-[var(--coral-soft)] bg-[var(--surface)] px-5 py-2.5 text-sm font-medium text-[var(--muted)] shadow-[var(--neu-out-sm)] transition hover:opacity-90";
 
 const confirmButtonClass =
-  "min-h-11 rounded-xl bg-[var(--coral)] px-6 py-2.5 text-sm font-semibold text-white shadow-[var(--neu-out-sm)] transition hover:opacity-90";
+  "min-h-11 rounded-xl bg-[var(--coral)] px-6 py-2.5 text-sm font-semibold text-[var(--button-text)] shadow-[var(--neu-out-sm)] transition hover:opacity-90";
 
 const destructiveConfirmButtonClass =
-  "min-h-11 rounded-xl bg-[var(--coral-deep)] px-6 py-2.5 text-sm font-semibold text-white shadow-[var(--neu-out-sm)] transition hover:opacity-90";
+  "min-h-11 rounded-xl bg-[var(--coral-deep)] px-6 py-2.5 text-sm font-semibold text-[var(--button-text)] shadow-[var(--neu-out-sm)] transition hover:opacity-90";
 
 /**
  * 破坏性确认弹层（基于 AppDialog）。
