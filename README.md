@@ -2,7 +2,7 @@
 
 **Web 端美甲试色应用**：浏览器直接打开，上传照片试色、文字描述生成款式、或开启摄像头实时试戴。照片与摄像头帧默认留在本地处理。
 
-[![Next.js](https://img.shields.io/badge/Next.js-16.4.6-black?logo=next.js)](https://nextjs.org) [![React](https://img.shields.io/badge/React-19.2.4-61DAFB?logo=react)](https://react.dev) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript)](https://www.typescriptlang.org) [![Tailwind](https://img.shields.io/badge/Tailwind-4.x-06B6D4?logo=tailwindcss)](https://tailwindcss.com) ![whitepaper](https://img.shields.io/badge/whitepaper-v1.2.665-blue) ![business-model](https://img.shields.io/badge/business%20model-deployed-2ea043) ![completion](https://img.shields.io/badge/completion-PRODUCT%20HOLD-critical)
+[![Next.js](https://img.shields.io/badge/Next.js-16.4.6-black?logo=next.js)](https://nextjs.org) [![React](https://img.shields.io/badge/React-19.2.4-61DAFB?logo=react)](https://react.dev) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript)](https://www.typescriptlang.org) [![Tailwind](https://img.shields.io/badge/Tailwind-4.x-06B6D4?logo=tailwindcss)](https://tailwindcss.com) ![whitepaper](https://img.shields.io/badge/whitepaper-v1.2.666-blue) ![business-model](https://img.shields.io/badge/business%20model-deployed-2ea043) ![completion](https://img.shields.io/badge/completion-PRODUCT%20HOLD-critical)
 
 <p align="center">
   <img src="public/nail-gallery/hero-hand.jpg" width="30%" alt="手部真实素材">
@@ -11,7 +11,7 @@
 </p>
 <p align="center"><sub>仓库内真实素材：手部参考图 · Seedream 灵感图（<code>public/nail-gallery/</code>）</sub></p>
 
-> 当前状态同步至技术白皮书 **v1.2.665（2026-12-05）**；模型质量与下一步以白皮书和当前 Goal 为准。逐轮实验与历史失败见 [`dev-log/`](dev-log/) 和 [`docs/archive/`](docs/archive/)。
+> 当前状态同步至技术白皮书 **v1.2.666（2026-12-05）**；模型质量与下一步以白皮书和当前 Goal 为准。逐轮实验与历史失败见 [`dev-log/`](dev-log/) 和 [`docs/archive/`](docs/archive/)。
 
 ---
 
