@@ -4,6 +4,7 @@ import { createArMaterialPainter } from "@/lib/ar-material-painter";
 let painter: ReturnType<typeof createArMaterialPainter> | undefined;
 const textures = new Map<number, ImageBitmap>();
 const canvas = new OffscreenCanvas(1, 1);
+let readbackPreference: boolean | undefined;
 
 self.onmessage = ({ data }: MessageEvent<MaterialRequest>) => {
   const { textureId, canvasWidth, canvasHeight, material, copy, grain, retire } = data;
@@ -23,9 +24,14 @@ self.onmessage = ({ data }: MessageEvent<MaterialRequest>) => {
     }
     const texture = textures.get(textureId);
     if (!texture) throw new Error("unregistered material texture");
+    const requestedReadback = material.preferReadback !== false;
+    if (readbackPreference !== undefined && readbackPreference !== requestedReadback) {
+      throw new Error("material canvas readback preference changed");
+    }
+    readbackPreference = requestedReadback;
     if (canvas.width !== canvasWidth) canvas.width = canvasWidth;
     if (canvas.height !== canvasHeight) canvas.height = canvasHeight;
-    const context = canvas.getContext("2d", { willReadFrequently: true });
+    const context = canvas.getContext("2d", requestedReadback ? { willReadFrequently: true } : undefined);
     if (!context) throw new Error("material canvas unavailable");
     painter.buildLayer(context, canvas, texture, material);
     bitmap = canvas.transferToImageBitmap();

@@ -20,6 +20,7 @@ import {
   type ArSegFrameIdentity,
 } from "../src/lib/ar-seg-keyframe.ts";
 import { getArSegMaskProjection, getArSegMaskRunRectangles } from "../src/lib/ar-seg-projection.ts";
+import { getArSegProjectionConflicts } from "../src/lib/ar-seg-projection-conflicts.ts";
 import { paintArSegColor } from "../src/lib/ar-seg-color.ts";
 import { fitArNailSurface } from "../src/lib/ar-nail-surface.ts";
 import { calculateCoverVideoLayout } from "../src/lib/ar-video-layout.ts";
@@ -294,6 +295,7 @@ function currentPainter(throwAt?: "fill" | "material", segmented = true, materia
   let drawnImages = 0;
   let cpuBuilds = 0;
   let templateDraws = 0;
+  const clock = { now: 1000, buildMs: 0, drawMs: 0 };
   const fillPaths: unknown[] = [];
   const context = {
     save() { stack.push({ clipped }); },
@@ -304,7 +306,7 @@ function currentPainter(throwAt?: "fill" | "material", segmented = true, materia
       if (throwAt === "fill") throw new Error("synthetic draw failure");
       fillPaths.push(path);
     },
-    drawImage() { drawnImages += 1; },
+    drawImage() { drawnImages += 1; clock.now += clock.drawMs; },
   };
   const layer = {
     canvas: {
@@ -337,13 +339,14 @@ function currentPainter(throwAt?: "fill" | "material", segmented = true, materia
     EMPTY_SEG_CLIPS: new Map(),
     materialPipelineRef: { current: pipeline }, deferredCpuMaterialRef: { current: deferred },
     materialFallbackRef: { current: materialMode === "cpu" }, materialRequestSeqRef: { current: 0 },
+    cpuMaterialBuiltFramesRef: { current: new WeakSet<object>() },
     // CPU 队列用例模拟当前源帧的重建预算已耗尽；即时首指另由容量用例覆盖。
     layerRebuildBudgetRef: { current: materialMode === "cpu" ? 0 : 1 },
     handStatesRef: { current: new Map([[state.bindingId, state]]) },
     modeRef: { current: materialMode ? "texture" : "color" }, texRef: { current: textures },
     NAIL_LAYER_SIZE_TOLERANCE: 0.15, NAIL_LAYER_LIGHT_TOLERANCE: 0.12,
     NAIL_LAYER_FALLBACK_REBUILD_MS: 2000, NAIL_LAYER_MIN_REBUILD_MS: 100,
-    performance: { now: () => 1000 }, window: { devicePixelRatio: 1 },
+    performance: { now: () => clock.now }, WORKER_OVERLAY_MAX_AGE_MS: 150, window: { devicePixelRatio: 1 },
     TIPS: [4, 8, 12, 16, 20], DIPS: [3, 7, 11, 15, 19], PIPS: [2, 6, 10, 14, 18],
     GESTURE_PRIOR_ENABLED: !!orientation, SEG_FUSION_ENABLED: false,
     computeFingerNailOrientation: () => orientation, fingerJointPoints: () => ({}), CURL_GEOMETRY_THRESHOLD: 0.35,
@@ -360,7 +363,7 @@ function currentPainter(throwAt?: "fill" | "material", segmented = true, materia
     textureDrawRect: () => ({}), textureLayerSize: () => ({ width: 32, height: 48 }),
     textureLayerId: () => 1,
     acquireNailLayerCanvas() { state.layers[0] = layer; return layer; },
-    materialPainter: { buildLayer() { cpuBuilds += 1; } },
+    materialPainter: { buildLayer() { cpuBuilds += 1; clock.now += clock.buildMs; } },
     paintArSegColor, fitArNailSurface,
     applyNailGeometryTransform() {}, drawNailShape() { templateDraws += 1; },
     drawMaterialDetails() { if (throwAt === "material") throw new Error("synthetic draw failure"); },
@@ -368,11 +371,12 @@ function currentPainter(throwAt?: "fill" | "material", segmented = true, materia
   };
   executeSource(`${node.getText(source)}\nglobalThis.paint = paintNails;`, globals);
   return {
-    state, layer, callbacks,
-    run(clipsOverride?: ReadonlyMap<number, unknown>, sequence = 1) {
+    state, layer, callbacks, clock, globals,
+    run(clipsOverride?: ReadonlyMap<number, unknown>, sequence = 1, observedAt?: number) {
       return globals.paint(context, state, hand(0.5).landmarks, Array(5).fill("red"), textures,
         materialMode ? "texture" : "color", 1000, 500, null, 1000, orientation ? { x: 0, y: 0, z: 1 } : null, state.visibility, !!materialMode, undefined, sequence, false,
-        clipsOverride ?? (segmented ? new Map([[0, { path: {}, transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } }]]) : undefined), segmented);
+        clipsOverride ?? (segmented ? new Map([[0, { path: {}, transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } }]]) : undefined), segmented,
+        observedAt === undefined ? undefined : { observedAt });
     },
     get cpuJob() { return deferred?.jobs.get(arHandFingerKey(state.bindingId, 0)); },
     get cpuBuilds() { return cpuBuilds; },
@@ -383,6 +387,30 @@ function currentPainter(throwAt?: "fill" | "material", segmented = true, materia
     fillPaths,
   };
 }
+
+test("actual painter skips expired frames before changing geometry or building material", () => {
+  const painter = currentPainter(undefined, false, "cpu");
+  painter.globals.layerRebuildBudgetRef.current = 1;
+  assert.equal(painter.run(undefined, 1, 850).some(Boolean), false);
+  assert.equal(painter.cpuBuilds, 0);
+  assert.equal(painter.drawnImages, 0);
+  assert.ok(painter.state.geometrySequence.every(value => value === undefined));
+  assert.equal(painter.depth, 0);
+});
+
+test("actual painter keeps a completed material cache but skips paint when its build crosses expiry", () => {
+  const painter = currentPainter(undefined, false, "cpu");
+  painter.globals.layerRebuildBudgetRef.current = 1;
+  painter.clock.buildMs = 151;
+  assert.equal(painter.run(undefined, 1, 1000).some(Boolean), false);
+  assert.equal(painter.cpuBuilds, 1);
+  assert.equal(painter.drawnImages, 0);
+  assert.equal(painter.depth, 0);
+  assert.ok(painter.layer.signature);
+  assert.equal(painter.run(undefined, 2, 1151)[0], true);
+  assert.equal(painter.cpuBuilds, 1, "the fresh frame reuses the completed protected material");
+  assert.equal(painter.drawnImages, 1);
+});
 
 test("actual color painter covers the admitted mask without a second skeletal shape cut", () => {
   const painter = currentPainter();
@@ -435,6 +463,19 @@ test("actual final-paint deadline clears synchronously if drawing consumes the r
     });
     assert.equal(cleared, now >= 1150 ? 1 : 0);
     assert.deepEqual(timers, now < 1150 ? [1] : []);
+  }
+});
+
+test("actual final-paint deadline clears an expired partial finger even without a completed draw", () => {
+  const found = arViewNode(node => ts.isIfStatement(node) && node.expression.getText() === "workerOverlayPainted" &&
+    node.thenStatement.getText().includes("remainingMs"));
+  for (const now of [1149, 1150, 1170]) {
+    let cleared = 0;
+    executeSource(found.node.getText(found.source), {
+      workerOverlayPainted: false, frame: { observedAt: 1000 }, WORKER_OVERLAY_MAX_AGE_MS: 150,
+      performance: { now: () => now }, expireOverlay() { cleared++; },
+    });
+    assert.equal(cleared, now >= 1150 ? 1 : 0);
   }
 });
 
@@ -619,7 +660,8 @@ test("actual clip admission expires the original mask and the painter immediatel
       runs: new Map([[0, getArSegMaskRunRectangles(response.instances[0].mask)]]) },
     segInstancesRef: { current: response.instances },
     canvas: { width: 390, height: 844 }, performance: { now: () => clock.now },
-    isArSegEvidenceCurrent, calculateCoverVideoLayout, getArSegMaskProjection,
+    isArSegEvidenceCurrent, calculateCoverVideoLayout, getArSegMaskProjection, getArSegProjectionConflicts,
+    SEG_CONTOUR_ENABLED: false,
   };
   executeSource(`${fragment.node.getText(fragment.source)}\nglobalThis.clips = currentSegClips;`, globals);
   const painter = currentPainter();
@@ -633,6 +675,82 @@ test("actual clip admission expires the original mask and the painter immediatel
   assert.equal(response.capturedAt, 1000);
   assert.equal(painter.depth, 0);
   assert.equal(painter.clipped, false);
+});
+
+test("actual clip admission pauses moving cross-hand collisions and restores separated targets", () => {
+  const fragment = arViewNode(node => ts.isFunctionDeclaration(node) && node.name?.text === "currentSegClips");
+  const targets = [
+    { bindingId: "first", fingerId: 0, tip: { x: .3, y: .3 }, base: { x: .3, y: .4 } },
+    { bindingId: "second", fingerId: 0, tip: { x: .32, y: .3 }, base: { x: .32, y: .4 } },
+    { bindingId: "first", fingerId: 1, tip: { x: .6, y: .3 }, base: { x: .6, y: .4 } },
+  ];
+  const instances = targets.map(t => instance(t.tip.x, t.tip.y));
+  const response = { ...frame(), instances, available: true };
+  const globals = {
+    clips: undefined as unknown as (currentTargets: typeof targets, current: ArSegFrameIdentity) => Map<string, Map<number, unknown>>,
+    segEvidence: { response, targets, assignments: targets.map((t, i) => ({ ...t, instanceIndex: i, instance: instances[i] })),
+      paths: new Map(instances.map((_, i) => [i, {}])),
+      runs: new Map(instances.map((v, i) => [i, getArSegMaskRunRectangles(v.mask)])) },
+    segInstancesRef: { current: instances }, canvas: { width: 390, height: 844 },
+    performance: { now: () => 1050 }, isArSegEvidenceCurrent, calculateCoverVideoLayout,
+    getArSegMaskProjection, getArSegProjectionConflicts, SEG_CONTOUR_ENABLED: false,
+  };
+  executeSource(`${fragment.node.getText(fragment.source)}\nglobalThis.clips = currentSegClips;`, globals);
+  const current = frame({ sequence: 2, mediaTime: 1.05, capturedAt: 1050 });
+  const moved = targets.map((t, i) => i < 2 ? { ...t, tip: { x: .31, y: .3 }, base: { x: .31, y: .4 } } : t);
+  const collided = globals.clips(moved, current);
+  assert.equal(collided.get("first")?.has(0) ?? false, false);
+  assert.equal(collided.get("second")?.has(0) ?? false, false);
+  assert.equal(collided.get("first")?.has(1), true);
+  const separated = globals.clips(targets, current);
+  assert.equal(separated.get("first")?.size, 2);
+  assert.equal(separated.get("second")?.size, 1);
+  assert.equal(response.capturedAt, 1000);
+});
+
+test("actual continuous clip admission catches edge-only cross-hand collisions and keeps source expiry", () => {
+  const fragment = arViewNode(node => ts.isFunctionDeclaration(node) && node.name?.text === "currentSegClips");
+  const targets = [
+    { bindingId: "first", fingerId: 0, tip: { x: .3, y: .3 }, base: { x: .3, y: .4 } },
+    { bindingId: "second", fingerId: 0, tip: { x: .32, y: .3 }, base: { x: .32, y: .4 } },
+    { bindingId: "first", fingerId: 1, tip: { x: .6, y: .3 }, base: { x: .6, y: .4 } },
+  ];
+  const instances = targets.map(t => ({ ...instance(t.tip.x, t.tip.y), contour: [[
+    { x: t.tip.x * 1000 - 5, y: 145 }, { x: t.tip.x * 1000 + 5, y: 145 },
+    { x: t.tip.x * 1000 + 5, y: 155 }, { x: t.tip.x * 1000 - 5, y: 155 },
+  ]] }));
+  const response = { ...frame(), instances, available: true };
+  const clock = { now: 1050 };
+  const globals = {
+    clips: undefined as unknown as (currentTargets: typeof targets, current: ArSegFrameIdentity) => Map<string, Map<number, unknown>>,
+    segEvidence: { response, targets, assignments: targets.map((t, i) => ({ ...t, instanceIndex: i, instance: instances[i] })),
+      paths: new Map(instances.map((_, i) => [i, {}])),
+      runs: new Map(instances.map((v, i) => [i, getArSegMaskRunRectangles(v.mask)])) },
+    segInstancesRef: { current: instances }, canvas: { width: 1000, height: 500 },
+    performance: { now: () => clock.now }, isArSegEvidenceCurrent, calculateCoverVideoLayout,
+    getArSegMaskProjection, getArSegProjectionConflicts, SEG_CONTOUR_ENABLED: true,
+  };
+  executeSource(`${fragment.node.getText(fragment.source)}\nglobalThis.clips = currentSegClips;`, globals);
+  const current = frame({ sequence: 2, mediaTime: 1.05, capturedAt: 1050 });
+  // Binary masks only touch; the actual continuous paths overlap by two source pixels.
+  const moved = targets.map((t, i) => i < 2 ? {
+    ...t, tip: { x: i ? .314 : .306, y: .3 }, base: { x: i ? .314 : .306, y: .4 },
+  } : t);
+  const collided = globals.clips(moved, current);
+  assert.equal(collided.get("first")?.has(0) ?? false, false);
+  assert.equal(collided.get("second")?.has(0) ?? false, false);
+  assert.equal(collided.get("first")?.has(1), true);
+  globals.SEG_CONTOUR_ENABLED = false;
+  assert.equal(globals.clips(moved, current).get("first")?.size, 2);
+  assert.equal(globals.clips(moved, current).get("second")?.size, 1);
+  globals.SEG_CONTOUR_ENABLED = true;
+  const separated = globals.clips(targets, current);
+  assert.equal(separated.get("first")?.size, 2);
+  assert.equal(separated.get("second")?.size, 1);
+  clock.now = 1151;
+  assert.equal(globals.clips(targets, frame({ sequence: 3, mediaTime: 1.151, capturedAt: 1151 })).size, 0);
+  assert.equal(response.capturedAt, 1000);
+  assert.equal(globals.segInstancesRef.current.length, 0);
 });
 
 test("actual hand-binding callback synchronizes the page fits before editing the new target", () => {
@@ -693,7 +811,7 @@ test("actual same-source layout reset preserves identity and calibration while c
   state.smooth[0].tip.x = 0.2;
   let retired = 0;
   const globals = {
-    trackingEpoch: 1, lastSourceFrameAt: 1000, activeRoiRequest: {},
+    trackingEpoch: 1, lastSourceFrameAt: 1000, lastHandBboxAtRef: { current: 1000 }, activeRoiRequest: {},
     clearSegRequest() {}, segWorkerRef: { current: { terminate() {} } },
     segEvidence: {}, currentSegFrame: {}, lastSegAcceptedSequence: 1, lastSegKeyframeAt: 1000,
     handStatesRef: { current: new Map([[state.bindingId, state]]) },
@@ -860,7 +978,8 @@ test("two-hand recovery scans the same captured frame and merges one isolated RO
   const body = node.getText(source);
   assert.match(body, /ROI_TRACKING_ENABLED && twoHandRef\.current/);
   assert.match(body, /handRecoverySelector\.update\(/);
-  assert.match(body, /context\.drawImage\(video, 0, 0\)/);
+  assert.match(body, /context\.drawImage\(input, 0, 0\)/);
+  assert.doesNotMatch(body, /context\.drawImage\(video, 0, 0\)/);
   assert.match(body, /tracker\.send\(\{ image: input as HTMLVideoElement \}\)/);
   assert.match(body, /recoverMissingHand\(snapshot, frame, recoveryTarget\.box\)/);
   assert.match(body, /mergeArHandRecovery\(primaryHands/);

@@ -22,6 +22,10 @@
 /.next-*/
 /out/
 /public/vendor/mediapipe/hand-landmarker/
+# 由 scripts/prepare-mediapipe-hands-*.mjs 从上级原始资产生成的修改版 JS 运行时（可重建，不入库）；
+# 上级 hands/ 原始模型、WASM 与打包资产保持跟踪。启用对应开关前先运行对应脚本生成。
+/public/vendor/mediapipe/hands/owned-v1/
+/public/vendor/mediapipe/hands/worker-v1/
 
 # production
 /build

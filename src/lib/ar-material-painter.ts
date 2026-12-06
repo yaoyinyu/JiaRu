@@ -20,16 +20,31 @@ export type Nail2DContext = CanvasRenderingContext2D | OffscreenCanvasRenderingC
 // 纹理 alpha 轮廓检测缓存（按位图实例缓存，检测结果与位图内容一一对应）
 const textureFrameCache = new WeakMap<ImageBitmap, TextureAlphaFrame>();
 
+
+// 同一调用轮内复用纹理像素，供轮廓分析及首个保护层共用；仅保留最新一份。
+let pendingTexturePixels: { texture: ImageBitmap; rgba: Uint8ClampedArray; token: object } | undefined;
+function readTexturePixels(tex: ImageBitmap): Uint8ClampedArray | null {
+  if (pendingTexturePixels?.texture === tex) return pendingTexturePixels.rgba;
+  const source = new OffscreenCanvas(tex.width, tex.height);
+  const ctx = source.getContext("2d", { willReadFrequently: true });
+  try {
+    if (!ctx) return null;
+    ctx.drawImage(tex, 0, 0);
+    const rgba = ctx.getImageData(0, 0, tex.width, tex.height).data;
+    const token = {};
+    pendingTexturePixels = { texture: tex, rgba, token };
+    queueMicrotask(() => { if (pendingTexturePixels?.token === token) pendingTexturePixels = undefined; });
+    return rgba;
+  } finally { source.width = source.height = 1; }
+}
+
 export function getTextureFrame(tex: ImageBitmap): TextureAlphaFrame {
   const existing = textureFrameCache.get(tex);
   if (existing) return existing;
-  const canvas = new OffscreenCanvas(tex.width, tex.height);
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) throw new Error("texture_frame_canvas_unavailable");
-  ctx.drawImage(tex, 0, 0);
-  const frame = measureTextureAlphaFrame(ctx.getImageData(0, 0, tex.width, tex.height).data, tex.width, tex.height);
+  const rgba = readTexturePixels(tex);
+  if (!rgba) throw new Error("texture_frame_canvas_unavailable");
+  const frame = measureTextureAlphaFrame(rgba, tex.width, tex.height);
   textureFrameCache.set(tex, frame);
-  canvas.width = canvas.height = 1;
   return frame;
 }
 
@@ -50,11 +65,8 @@ function getRootColorTextureResources(tex: ImageBitmap, preferReadback: boolean)
   const cached = cache.get(tex);
   if (cached) return cached;
   if (tex.width <= 0 || tex.height <= 0) return null;
-  const source = new OffscreenCanvas(tex.width, tex.height);
-  const sourceCtx = source.getContext("2d", { willReadFrequently: true });
-  if (!sourceCtx) return null;
-  sourceCtx.drawImage(tex, 0, 0);
-  const rgba = sourceCtx.getImageData(0, 0, tex.width, tex.height).data;
+  const rgba = readTexturePixels(tex);
+  if (!rgba) return null;
   const rgb = new Uint8Array(tex.width * tex.height * 3);
   for (let i = 0, j = 0; i < rgba.length; i += 4) {
     rgb[j++] = rgba[i];

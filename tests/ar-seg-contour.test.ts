@@ -78,6 +78,12 @@ test("invalid probabilities, mismatched binary samples and complexity reject the
   assert.deepEqual(getArSegMaskContourPolygons(mask, probabilities, Infinity), []);
 });
 
+test("merged positive row runs still consume the original per-cell complexity budget", () => {
+  const { mask, probabilities } = fixture([1, 1, 1, 1], 2);
+  assert.deepEqual(getArSegMaskContourPolygons(mask, probabilities, 8), []);
+  assert.ok(getArSegMaskContourPolygons(mask, probabilities, 9).length > 0);
+});
+
 test("one same-winding path carries all pieces for a single union fill", () => {
   const { mask, probabilities } = fixture([1, 1], 2);
   const polygons = getArSegMaskContourPolygons(mask, probabilities);

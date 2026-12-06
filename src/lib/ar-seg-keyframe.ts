@@ -1,5 +1,7 @@
 import type { NailCoarseInstance } from "./nail-texture-recognition/stage-a-coarse.ts";
 import { hasUsableArSegMask, type ArSegMask } from "./ar-seg-mask.ts";
+import { NAIL_LENGTH_RATIOS, NAIL_WIDTH_RATIOS } from "./nail-geometry.ts";
+import { arSegMasksOverlap } from "./ar-seg-mask-overlap.ts";
 
 export {
   getArSegEvidenceRejectionReason,
@@ -108,6 +110,7 @@ export interface ArSegAssociationOptions {
 }
 
 export const AR_SEG_MIN_SCORE = 0.35;
+const MAX_NAIL_CENTER_LATERAL_RATIO = 0.65;
 
 function finitePoint(point: TipPoint | undefined): point is TipPoint {
   return !!point && Number.isFinite(point.x) && Number.isFinite(point.y) &&
@@ -181,15 +184,29 @@ function fingerMaskCost(
   const expectedX = tx - dx * 0.25;
   const expectedY = ty - dy * 0.25;
   let nearest = Infinity;
+  let minAcross = Infinity;
+  let maxAcross = -Infinity;
   const { mask } = geometry;
   for (let index = 0; index < mask.data.length; index += 1) {
     if (!mask.data[index]) continue;
     const x = mask.originX + (index % mask.width + 0.5) * mask.scaleX;
     const y = mask.originY + (Math.floor(index / mask.width) + 0.5) * mask.scaleY;
     if (x < 0 || x >= mask.sourceWidth || y < 0 || y >= mask.sourceHeight) continue;
+    const across = (-(x - bx) * dy + (y - by) * dx) / length;
+    minAcross = Math.min(minAcross, across);
+    maxAcross = Math.max(maxAcross, across);
     nearest = Math.min(nearest, Math.hypot(x - expectedX, y - expectedY));
   }
   if (nearest > radius) return 1;
+  // A fingertip-near skin mask may span the whole finger or palm. Keep masks
+  // within a generous nail-width envelope before they can become paint evidence.
+  const maxNailWidth = length * (NAIL_WIDTH_RATIOS[target.fingerId] / NAIL_LENGTH_RATIOS[target.fingerId]) * 1.05 +
+    Math.max(mask.scaleX, mask.scaleY) * 0.5;
+  const centerAcross = Math.abs((-(geometry.cx - bx) * dy + (geometry.cy - by) * dx) / length);
+  const maxCenterAcross = maxNailWidth * MAX_NAIL_CENTER_LATERAL_RATIO +
+    Math.hypot(mask.scaleX, mask.scaleY) * 0.5;
+  if (centerAcross > maxCenterAcross) return 1;
+  if (maxAcross - minAcross > maxNailWidth) return 1;
   const centroidDistance = Math.hypot(geometry.cx - expectedX, geometry.cy - expectedY);
   return nearest / radius * 0.55 + centroidDistance / (radius + length) * 0.35 + (1 - instance.score) * 0.1;
 }
@@ -301,8 +318,24 @@ export function assignArSegInstancesToFingers(
       });
     }
   });
+  // Exclusive finger identities do not make overlapping pixel evidence exclusive.
+  // Withhold every assigned target sharing visible source pixels; unrelated nails
+  // retain their assignment. Releasing one side must not silently pick a depth.
+  const conflicts = new Set<number>();
+  for (let left = 0; left < best.assignment.length; left++) {
+    const leftInstance = best.assignment[left];
+    if (leftInstance === null || ambiguous.has(left)) continue;
+    for (let right = left + 1; right < best.assignment.length; right++) {
+      const rightInstance = best.assignment[right];
+      if (rightInstance === null || ambiguous.has(right)) continue;
+      if (arSegMasksOverlap(validInstances[leftInstance].instance.mask!, validInstances[rightInstance].instance.mask!)) {
+        conflicts.add(left);
+        conflicts.add(right);
+      }
+    }
+  }
   return best.assignment.flatMap((instanceIndex, targetIndex) => {
-    if (instanceIndex === null || ambiguous.has(targetIndex)) return [];
+    if (instanceIndex === null || ambiguous.has(targetIndex) || conflicts.has(targetIndex)) return [];
     const { target } = validTargets[targetIndex];
     const { instance, index } = validInstances[instanceIndex];
     return [{ bindingId: target.bindingId, fingerId: target.fingerId, instanceIndex: index, instance }];

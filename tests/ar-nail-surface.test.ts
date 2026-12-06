@@ -20,6 +20,14 @@ test("observed nail extent repairs a narrow skeletal estimate without inventing 
   assert.deepEqual(full.runs, [{ x: 80, y: 70, width: 40, height: 40 }]);
 });
 
+test("an oversized coarse mask cannot stretch the full texture surface", () => {
+  const broad = { ...full, runs: [{ x: 76, y: 70, width: 48, height: 40 }] };
+  const fit = fitArNailSurface(geometry, undefined, broad);
+  assert.equal(fit.updated, false);
+  assert.equal(fit.surface, undefined);
+  assert.deepEqual(fit.geometry, geometry);
+});
+
 test("partial occlusion preserves the complete texture mapping, including its root and pattern coordinates", () => {
   const first = fitArNailSurface(geometry, undefined, full);
   const covered = fitArNailSurface(geometry, first.surface, {

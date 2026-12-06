@@ -143,6 +143,23 @@ test("missing paths and low scores never create target histories", () => {
   assert.equal(renders(second, b).length, 1);
 });
 
+test("anonymous continuous edges with separate binary bounds pause together and recover without renewing evidence", () => {
+  const sample = (x: number) => ({ ...instance(x), contour: [[
+    { x: x - 2, y: 98 }, { x: x + 22, y: 98 }, { x: x + 22, y: 122 }, { x: x - 2, y: 122 },
+  ]] });
+  const first = response(1, [sample(100), sample(140), sample(300)]);
+  const a = advance(undefined, first)!;
+  const second = response(2, [sample(105), sample(135), sample(300)]);
+  const b = advance(a, second)!;
+  const later = { ...second, sequence: 3, mediaTime: 1.18, capturedAt: 1180 };
+  assert.equal(renders(second, b, later).length, 3, "binary projected bounds still have a two-pixel gap");
+  assert.deepEqual(renders(second, b, later, { contourEnabled: true }).map(r => r.instanceIndex), [2]);
+  assert.equal(renders(second, b, second, { contourEnabled: true }).length, 3);
+  assert.equal(renders(second, b, { ...later, capturedAt: 1251, mediaTime: 1.251 }, { contourEnabled: true }).length, 0);
+  assert.equal(second.capturedAt, 1100);
+  assert.ok(b.targets.every(t => t.track.previous?.capturedAt === 1000));
+});
+
 test("ten targets are supported and over-cap responses are rejected intact", () => {
   const samples = Array.from({ length: 10 }, (_, i) => instance(30 + i * 80));
   const a = advance(undefined, response(1, samples));
@@ -218,11 +235,11 @@ test("actual no-hand renderer paints multiple anonymous paths without assigning 
   }
   visit(source); assert.ok(branch);
   const { second, b } = pair();
-  for (const mode of ["color", "texture"]) for (const owned of [false, true]) for (const expired of [false, true]) {
+  for (const continuous of [false, true]) for (const mode of ["color", "texture"]) for (const owned of [false, true]) for (const expired of [false, true]) {
     const filled: Path2D[] = []; const visibility: boolean[][] = [];
     const globals = { emptyStreakRef: { current: 0 }, handCntUiRef: { current: 1 }, setHandCnt() {},
       orientationRef: { current: "back" }, setOrientation() {}, updateFingerVisibility(v: boolean[]) { visibility.push(v); },
-      SEG_FUSION_ENABLED: true, segEvidence: { response: second, targets: owned ? [{}] : [],
+      SEG_FUSION_ENABLED: true, SEG_CONTOUR_ENABLED: continuous, segEvidence: { response: second, targets: owned ? [{}] : [],
         paths: new Map(b.targets.map(t => [t.instanceIndex, t.track.current.path])) }, currentSegFrame: second,
       getArAnonymousNailRenders, anonymousNailTrack: b, performance: { now: () => expired ? 1251 : 1120 },
       modeRef: { current: mode }, colRef: { current: Array(5).fill(color) }, calculateCoverVideoLayout,

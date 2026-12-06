@@ -72,6 +72,24 @@ test("可见画面停帧后不重复识别，下一源帧恢复准入", () => {
   } finally { h.restore(); }
 });
 
+test("捕获前查询不消费票据，离屏恢复仍等待新画面", () => {
+  const h = harness();
+  try {
+    assert.equal(h.activity.canBegin(), true);
+    assert.equal(h.activity.canBegin(), true);
+    const old = h.activity.begin(); assert.ok(h.activity.isCurrent(old));
+    assert.equal(h.activity.canBegin(), false);
+    h.visibility(false); h.video.currentTime = 2;
+    assert.equal(h.activity.canBegin(), false);
+    h.visibility(true); assert.equal(h.activity.canBegin(), false);
+    h.video.currentTime = 3; assert.equal(h.activity.canBegin(), true);
+    const fresh = h.activity.begin(); assert.ok(h.activity.isCurrent(fresh));
+    assert.equal(h.activity.isCurrent(old), false);
+    h.activity.close(); h.video.currentTime = 4;
+    assert.equal(h.activity.canBegin(), false);
+  } finally { h.restore(); }
+});
+
 test("可见时保留原识别节奏，不新增视频帧观察器", () => {
   const h = harness();
   try {

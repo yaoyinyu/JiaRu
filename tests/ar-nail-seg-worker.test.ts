@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { copyArSegFrameIdentity, isArSegFrameIdentityValid } from "../src/lib/ar-seg-mask.ts";
+import { isArSegSourceCropValid, mapArSegCropInstancesToSource } from "../src/lib/ar-seg-crop.ts";
 import type {
   ArSegKeyframeRequest,
   ArSegWorkerRequest,
@@ -13,13 +14,17 @@ import type {
   ArSegKeyframeResponse,
   StageACoarseResult,
 } from "../src/lib/nail-texture-recognition/stage-a-coarse.ts";
+import type { ArSegSourceCrop } from "../src/lib/ar-seg-crop.ts";
 
 const workerSource = ts.transpileModule(
   readFileSync(new URL("../src/workers/ar-nail-seg.worker.ts", import.meta.url), "utf8"),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } },
 ).outputText;
 
-function harness(options: { inferenceError?: boolean; canvasError?: boolean; warmupError?: boolean; unavailable?: boolean; contour?: boolean } = {}) {
+function harness(options: {
+  inferenceError?: boolean; canvasError?: boolean; warmupError?: boolean; unavailable?: boolean;
+  contour?: boolean; sourceCrop?: ArSegSourceCrop;
+} = {}) {
   const responses: ArSegKeyframeResponse[] = [];
   const ready: ArSegWorkerReady[] = [];
   const raw: ArSegWorkerRaw[] = [];
@@ -64,6 +69,7 @@ function harness(options: { inferenceError?: boolean; canvasError?: boolean; war
     process: { env: { NEXT_PUBLIC_AR_SEG_CONTOUR: options.contour ? "1" : undefined } },
     require(specifier: string) {
       if (specifier === "@/lib/ar-seg-mask") return { copyArSegFrameIdentity, isArSegFrameIdentityValid };
+      if (specifier === "@/lib/ar-seg-crop") return { isArSegSourceCropValid, mapArSegCropInstancesToSource };
       if (specifier === "@/lib/nail-texture-recognition/model-runtime") return {
         async getNailTextureModelRuntime() {
           if (options.warmupError) throw Error("synthetic_warmup_failure");
@@ -85,7 +91,12 @@ function harness(options: { inferenceError?: boolean; canvasError?: boolean; war
   const request: ArSegKeyframeRequest = {
     id: "seg-8", sessionEpoch: 3, sequence: 8, mediaTime: 2.3, capturedAt: 1234,
     sourceWidth: 4, sourceHeight: 2, layoutKey: "synthetic-front",
-    imageBitmap: { width: 4, height: 2, close() { closeCalls += 1; } } as unknown as ImageBitmap,
+    ...(options.sourceCrop ? { sourceCrop: options.sourceCrop } : {}),
+    imageBitmap: {
+      width: options.sourceCrop?.width ?? 4,
+      height: options.sourceCrop?.height ?? 2,
+      close() { closeCalls += 1; },
+    } as unknown as ImageBitmap,
   };
   return {
     request, responses, ready, raw, outputData, result, contourOptions,
@@ -152,6 +163,25 @@ test("segmentation Worker echoes the exact source identity and actual mask", asy
   assert.equal(worker.responses[0].id, worker.request.id);
   assert.equal(worker.responses[0].instances[0].mask?.data, worker.result.instances[0].mask?.data);
   assert.equal(worker.responses[0].available, true);
+});
+
+test("cropped worker input maps its detections and mask back to the full source frame", async () => {
+  const sourceCrop = { x: 1, y: 0, width: 2, height: 2 };
+  const worker = harness({ sourceCrop });
+  await worker.send();
+  const response = worker.responses[0];
+  const instance = response.instances[0];
+  assert.deepEqual(response.sourceCrop, sourceCrop);
+  assert.equal(instance.cx, 0.5);
+  assert.equal(instance.cy, 0.5);
+  assert.equal(instance.w, 0.1);
+  assert.equal(instance.h, 0.2);
+  assert.equal(instance.mask?.originX, 1);
+  assert.equal(instance.mask?.originY, 0);
+  assert.equal(instance.mask?.sourceWidth, 4);
+  assert.equal(instance.mask?.sourceHeight, 2);
+  assert.equal(worker.inferenceCalls, 1);
+  assert.equal(worker.closeCalls, 1);
 });
 
 test("bitmap and frame dimensions disagree: no model call, bitmap closes, empty identity-bound failure", async () => {

@@ -91,7 +91,7 @@ function harness(useBitmap = true) {
     GESTURE_PRIOR_ENABLED: false, SEG_FUSION_ENABLED: false, EMPTY_SEG_CLIPS: new Map(),
     TIPS: [4, 8, 12, 16, 20], DIPS: [3, 7, 11, 15, 19], PIPS: [2, 6, 10, 14, 18],
     VISIBILITY_EMA_ALPHA: 0.5, VISIBILITY_SMOOTH_THRESHOLD: 0.5,
-    performance: { now: () => 10000 }, window: { devicePixelRatio: 1 },
+    performance: { now: () => 10000 }, WORKER_OVERLAY_MAX_AGE_MS: 150, window: { devicePixelRatio: 1 },
     ema: (_previous: number, value: number) => value,
     arHandFingerKey, getArHandFingerCalibrationVersion, retireArHandRenderState,
     computeFingerVisibility: () => true,

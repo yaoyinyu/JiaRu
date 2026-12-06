@@ -22,9 +22,9 @@ export interface ArNailSurfaceObservation {
 }
 
 const BASE = { minX: -0.5, maxX: 0.5, minY: -0.5, maxY: 0.5 };
-// Bounded correction of an associated skeleton estimate. This never expands the
-// visible mask or substitutes for its identity/orientation/150ms admission gates.
-const MAX_EXTENT = 3;
+// Coarse hand masks can be much larger than a nail; wider observations remain
+// display clips but cannot stretch the complete texture surface beyond 2.25x.
+const MAX_EXTENT = 2.25;
 
 function usableSurface(surface: ArNailSurface): boolean {
   return Number.isSafeInteger(surface.sequence) && surface.sequence >= 0 &&

@@ -106,6 +106,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 Windows 命令使用 `npm.cmd` 和 `C:\Program Files\PowerShell\7\pwsh.exe`。运行前完整读取[开发与排障](docs/agent-rules/development.md)：Python/PATH、临时目录选择、串行测试与构建、进程归属、JSON检查及页面资源复核统一在该文件维护。
 
+训练与诊断的空间预算、分层留证、无损压缩及缓存复用统一按[冻结证据与重放](docs/agent-rules/evidence-replay.md#捕获保留与存储维护)执行；操作入口见[训练存储管理](docs/training-storage-management.md)。新实验先控制存储增长，正式质量门、数据角色、发布身份和已消费预算保持。
+
 ## 5. Git与产物边界
 
 - 未经用户在当前任务中明确要求，不执行 `git commit` 或 `git push`；完成修改与验证后仅保留本地工作区差异。

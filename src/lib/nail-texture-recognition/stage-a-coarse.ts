@@ -10,6 +10,7 @@ import {
 } from "./postprocess.ts";
 import { createArSegMask, type ArSegFrameIdentity, type ArSegMask } from "../ar-seg-mask.ts";
 import { getArSegMaskContourPolygons, type ArSegContourPolygon } from "../ar-seg-contour.ts";
+import type { ArSegSourceCrop } from "../ar-seg-crop.ts";
 
 export type { ArSegFrameIdentity, ArSegMask } from "../ar-seg-mask.ts";
 
@@ -38,6 +39,8 @@ export interface StageACoarseResult {
 export interface ArSegKeyframeRequest extends ArSegFrameIdentity {
   id: string;
   imageBitmap: ImageBitmap;
+  /** Optional source-pixel crop; output masks are mapped back to the full source frame. */
+  sourceCrop?: ArSegSourceCrop;
   /** Local regression capture; copies outputs without changing inference or decoding. */
   captureRaw?: boolean;
 }
@@ -54,6 +57,7 @@ export interface ArSegWorkerRaw {
 export interface ArSegKeyframeResponse extends ArSegFrameIdentity {
   id: string;
   instances: NailCoarseInstance[];
+  sourceCrop?: ArSegSourceCrop;
   elapsedMs: number;
   warnings: string[];
   available: boolean;

@@ -136,6 +136,27 @@ test("矩形靠近指尖但真实前景远离时拒绝", () => {
   assert.deepEqual(assignArSegInstancesToFingers([target()], [misleading], sourceOptions), []);
 });
 
+test("wide skin masks near the fingertip are rejected as nail evidence", () => {
+  const wide = { ...inst(0.5, 0.5), mask: pixelMask(500, 250, 40, 8) };
+  assert.deepEqual(assignArSegInstancesToFingers([target("hand-a", 2)], [wide], sourceOptions), []);
+});
+
+test("mask edges near the nail anchor cannot assign a mask centered beside the finger", () => {
+  const offsetMask = { ...inst(0.532, 0.52), mask: pixelMask(532, 260, 16, 8) };
+  assert.deepEqual(assignArSegInstancesToFingers([target()], [offsetMask], sourceOptions), []);
+});
+
+test("斜向弯曲的末节允许甲心偏离骨轴但仍处于甲宽范围", () => {
+  const angled = target("hand-a", 2, 0.5, 0.5);
+  angled.base = { x: 0.53, y: 0.58 };
+  const visibleNail = { ...inst(0.514, 0.51), mask: pixelMask(514, 255, 12, 12) };
+  assert.equal(assignArSegInstancesToFingers([angled], [visibleNail], sourceOptions).length, 1);
+
+  // A tilted distal segment can place the nail center well off the bone axis.
+  const angledEdge = { ...inst(0.526, 0.492), mask: pixelMask(526, 246, 4, 4) };
+  assert.equal(assignArSegInstancesToFingers([angled], [angledEdge], sourceOptions).length, 1);
+});
+
 test("前景在长延长甲方向时仍可关联，甲面在末节后方时拒绝", () => {
   // A long nail includes its visible root near TIP as well as the extension.
   const long = { ...inst(0.5, 0.46, 0.008, 0.128), mask: pixelMask(500, 230, 8, 64) };
@@ -170,4 +191,49 @@ test("两手十指容量各自归属，检测水平顺序不决定手指", () =>
   const result = assignArSegInstancesToFingers(targets, instances, sourceOptions);
   assert.equal(result.length, 10);
   assert.deepEqual(result.map(item => item.instanceIndex), [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+});
+
+test("不同指位的mask共享源像素时同时暂停，无关甲面继续", () => {
+  const targets = [target("a", 0, 0.5), target("b", 0, 0.52), target("a", 4, 0.8)];
+  const left = { ...inst(0.5, 0.5), mask: pixelMask(500, 250, 8, 10) };
+  const right = { ...inst(0.52, 0.5), mask: pixelMask(520, 250, 8, 10) };
+  // Each centroid still has an unambiguous nearest finger, yet one model cell
+  // also belongs to the neighboring instance. Identity matching alone misses it.
+  left.mask = { ...pixelMask(510, 250, 28, 10), data: new Uint8Array(280) };
+  for (let row = 0; row < 10; row++) {
+    for (let x = 0; x < 8; x++) left.mask.data[row * 28 + x] = 1;
+  }
+  left.mask.data[5 * 28 + 20] = 1;
+  const other = maskedInstance(0.8, 0.5);
+  assert.equal(assignArSegInstancesToFingers([targets[0]], [left], sourceOptions).length, 1);
+  assert.equal(assignArSegInstancesToFingers([targets[1]], [right], sourceOptions).length, 1);
+  for (const instances of [[left, right, other], [other, right, left]]) {
+    const result = assignArSegInstancesToFingers(targets, instances, sourceOptions);
+    assert.deepEqual(result.map(item => [item.bindingId, item.fingerId]), [["a", 4]]);
+  }
+});
+
+test("相邻mask仅接触边缘时仍允许两指各自关联", () => {
+  const targets = [target("a", 0, 0.5), target("a", 1, 0.54)];
+  const instances = [
+    { ...inst(0.5, 0.5), mask: pixelMask(510, 250, 20, 8) },
+    { ...inst(0.54, 0.5), mask: pixelMask(530, 250, 20, 8) },
+  ];
+  assert.equal(assignArSegInstancesToFingers(targets, instances, sourceOptions).length, 2);
+});
+
+test("冲突链上的三指都暂停，不按检测顺序保留一端", () => {
+  const targets = [target("a", 0, 0.3), target("a", 1, 0.32), target("a", 2, 0.34)];
+  const instances = targets.map(item => ({ ...inst(item.tip.x, 0.5), mask: pixelMask(item.tip.x * 1000, 250, 8, 8) }));
+  // Sparse bridges keep each component centered on its own finger.
+  for (let i = 0; i < 2; i++) {
+    const data = new Uint8Array(28 * 8);
+    for (let row = 0; row < 8; row++) for (let x = 0; x < 8; x++) data[row * 28 + x] = 1;
+    data[4 * 28 + 20] = 1;
+    instances[i].mask = { ...pixelMask(targets[i].tip.x * 1000 + 10, 250, 28, 8), data };
+  }
+  instances.forEach((instance, index) => assert.equal(
+    assignArSegInstancesToFingers([targets[index]], [instance], sourceOptions).length, 1,
+  ));
+  assert.deepEqual(assignArSegInstancesToFingers(targets, instances, sourceOptions), []);
 });

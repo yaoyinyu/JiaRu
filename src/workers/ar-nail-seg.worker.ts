@@ -5,6 +5,7 @@ import type {
 } from "@/lib/nail-texture-recognition/stage-a-coarse";
 import { getNailTextureModelRuntime } from "@/lib/nail-texture-recognition/model-runtime";
 import { copyArSegFrameIdentity, isArSegFrameIdentityValid } from "@/lib/ar-seg-mask";
+import { isArSegSourceCropValid, mapArSegCropInstancesToSource } from "@/lib/ar-seg-crop";
 
 async function imageBitmapToImageData(imageBitmap: ImageBitmap): Promise<ImageData> {
   const canvas = new OffscreenCanvas(imageBitmap.width, imageBitmap.height);
@@ -32,11 +33,17 @@ self.onmessage = async (event: MessageEvent<ArSegWorkerRequest>) => {
     return;
   }
   if (!("imageBitmap" in request)) return;
+  const sourceCrop = request.sourceCrop ?? {
+    x: 0, y: 0, width: request.sourceWidth, height: request.sourceHeight,
+  };
   try {
     let imageData: ImageData;
     try {
-      if (!isArSegFrameIdentityValid(request) || request.imageBitmap.width !== request.sourceWidth ||
-          request.imageBitmap.height !== request.sourceHeight) throw new Error("ar_seg_source_identity_mismatch");
+      if (!isArSegFrameIdentityValid(request) ||
+          !isArSegSourceCropValid(sourceCrop, request.sourceWidth, request.sourceHeight) ||
+          request.imageBitmap.width !== sourceCrop.width || request.imageBitmap.height !== sourceCrop.height) {
+        throw new Error("ar_seg_source_identity_mismatch");
+      }
       imageData = await imageBitmapToImageData(request.imageBitmap);
     } finally {
       request.imageBitmap.close();
@@ -58,7 +65,10 @@ self.onmessage = async (event: MessageEvent<ArSegWorkerRequest>) => {
     const response: ArSegKeyframeResponse = {
       id: request.id,
       ...copyArSegFrameIdentity(request),
-      instances: result.instances,
+      sourceCrop,
+      instances: mapArSegCropInstancesToSource(
+        result.instances, sourceCrop, request.sourceWidth, request.sourceHeight,
+      ),
       elapsedMs: result.elapsedMs,
       warnings: result.warnings,
       available: result.available,
@@ -69,6 +79,7 @@ self.onmessage = async (event: MessageEvent<ArSegWorkerRequest>) => {
     const response: ArSegKeyframeResponse = {
       id: request.id,
       ...copyArSegFrameIdentity(request),
+      sourceCrop,
       instances: [],
       elapsedMs: 0,
       warnings: [error instanceof Error ? `ar_seg_worker_error:${error.message}` : "ar_seg_worker_error"],

@@ -54,6 +54,41 @@ test("optional continuous mask samples preserve candidate selection, binary pixe
   assert.ok(probabilities[1] > 0.8 && probabilities[1] < 0.9);
 });
 
+test("preprocessNailTextureImage preserves every uint8 normalization value", () => {
+  const data = new Uint8ClampedArray(256 * 4);
+  for (let value = 0; value < 256; value++) {
+    data[value * 4] = value;
+    data[value * 4 + 1] = 255 - value;
+    data[value * 4 + 2] = (value * 13) % 256;
+  }
+  const result = preprocessNailTextureImage({ width: 256, height: 1, data }, 256);
+  const expected = new Float32Array(3 * 256 * 256).fill(114 / 255);
+  for (let channel = 0; channel < 3; channel++) {
+    for (let value = 0; value < 256; value++) {
+      expected[channel * 256 * 256 + 127 * 256 + value] = data[value * 4 + channel] / 255;
+    }
+  }
+  assert.deepEqual(result.tensorData, expected);
+});
+
+test("preprocessNailTextureImage keeps one-row and one-column edge pixels across repeated resizes", () => {
+  for (const [width, height] of [[1, 7], [7, 1], [1, 1], [1, 7]]) {
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let pixel = 0; pixel < width * height; pixel++) {
+      data.set([31, 127, 255, 255], pixel * 4);
+    }
+    const result = preprocessNailTextureImage({ width, height, data }, 23);
+    for (let channel = 0; channel < 3; channel++) {
+      for (let y = 0; y < result.resizedHeight!; y++) {
+        for (let x = 0; x < result.resizedWidth!; x++) {
+          const index = channel * 23 * 23 + (y + result.padTop!) * 23 + x + result.padLeft!;
+          assert.equal(result.tensorData[index], Math.fround([31, 127, 255][channel] / 255));
+        }
+      }
+    }
+  }
+});
+
 test("preprocessNailTextureImage creates CHW float tensor", () => {
   const source = {
     width: 2,

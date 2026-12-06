@@ -9,6 +9,8 @@ import {
 } from "./ar-anonymous-nail.ts";
 import { getArSegEvidenceRejectionReason, type ArSegFrameIdentity, type ArSegMask } from "./ar-seg-mask.ts";
 import type { ArSegKeyframeResponse } from "./nail-texture-recognition/stage-a-coarse.ts";
+import { getArSegMaskRunRectangles } from "./ar-seg-projection.ts";
+import { getArSegProjectionConflicts } from "./ar-seg-projection-conflicts.ts";
 
 const MAX_ANONYMOUS_NAILS = 10;
 
@@ -136,7 +138,13 @@ export function getArAnonymousNailRenders(
     return render ? [{ ...render, id: target.id, instanceIndex: target.instanceIndex,
       bounds: projectedBounds(target.bounds, render.sourceTransform) }] : [];
   });
+  const contourConflicts = options.contourEnabled ? getArSegProjectionConflicts(candidates.map(candidate => {
+    const instance = response.instances[candidate.instanceIndex];
+    const contour = instance.contour?.length ? instance.contour : undefined;
+    return { projection: candidate.sourceTransform, contour,
+      runs: contour ? [] : getArSegMaskRunRectangles(instance.mask) };
+  })) : new Set<number>();
   // Withhold both predictions when their projected bounds meet: no duplicate blend or crossed targets.
-  return candidates.filter((candidate, index) => !candidates.some((other, otherIndex) =>
+  return candidates.filter((candidate, index) => !contourConflicts.has(index) && !candidates.some((other, otherIndex) =>
     otherIndex !== index && overlaps(candidate.bounds, other.bounds)));
 }

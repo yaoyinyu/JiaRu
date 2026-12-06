@@ -37,8 +37,12 @@ export function createArPreviewActivity(video: HTMLVideoElement, options: {
     : undefined;
   observer?.observe(video);
 
+  function canBegin(): boolean {
+    return !closed && visible && video.currentTime !== lastMediaTime;
+  }
+
   function begin(): ArPreviewTicket | undefined {
-    if (closed || !visible || video.currentTime === lastMediaTime) return;
+    if (!canBegin()) return;
     // 停住的同一画面只识别一次，避免旧结果持续刷新停帧保护时钟。
     lastMediaTime = video.currentTime;
     return { epoch };
@@ -57,5 +61,5 @@ export function createArPreviewActivity(video: HTMLVideoElement, options: {
     stopIdleFrames = undefined;
   }
 
-  return { begin, isCurrent, close };
+  return { canBegin, begin, isCurrent, close };
 }

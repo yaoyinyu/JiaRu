@@ -1,5 +1,10 @@
 import type { ImagePixels } from "../nail-image-detection.ts";
 
+const NORMALIZED_CHANNEL_VALUES = Float32Array.from(
+  { length: 256 },
+  (_, value) => value / 255
+);
+
 export interface NailTexturePreprocessResult {
   inputSize: number;
   originalWidth: number;
@@ -97,6 +102,8 @@ export function resizeLinearC3Cv2BitExact(
     new Int32Array(dstWidth * 3),
   ];
   const rowSourceIndex = [0, 0];
+  const cachedSourceRows = [-1, -1];
+  const rowBufferIndices = [0, 1];
   for (let dy = 0; dy < dstHeight; dy++) {
     const sy0 = yofs[dy];
     rowSourceIndex[0] =
@@ -105,7 +112,16 @@ export function resizeLinearC3Cv2BitExact(
       Math.min(Math.max(sy0 + 1, 0), srcHeight - 1) * srcWidth * 3;
     for (let row = 0; row < 2; row++) {
       const sourceRow = rowSourceIndex[row];
-      const buffer = rowBuffers[row];
+      const cachedIndex = cachedSourceRows.indexOf(sourceRow);
+      if (cachedIndex !== -1) {
+        rowBufferIndices[row] = cachedIndex;
+        continue;
+      }
+      // 先保留本轮另一条源行，再复用空闲缓冲；上采样及相邻输出行共用水平结果。
+      const bufferIndex = row === 0
+        ? (cachedSourceRows[0] === rowSourceIndex[1] ? 1 : 0)
+        : 1 - rowBufferIndices[0];
+      const buffer = rowBuffers[bufferIndex];
       for (let dx = 0; dx < xmax; dx++) {
         const sx = xofs[dx];
         buffer[dx] = src[sourceRow + sx] * ialpha[dx * 2] + src[sourceRow + sx + 3] * ialpha[dx * 2 + 1];
@@ -113,11 +129,13 @@ export function resizeLinearC3Cv2BitExact(
       for (let dx = xmax; dx < dstWidth * 3; dx++) {
         buffer[dx] = src[sourceRow + xofs[dx]] * 2048;
       }
+      cachedSourceRows[bufferIndex] = sourceRow;
+      rowBufferIndices[row] = bufferIndex;
     }
     const b0 = ibeta[dy * 2];
     const b1 = ibeta[dy * 2 + 1];
-    const row0 = rowBuffers[0];
-    const row1 = rowBuffers[1];
+    const row0 = rowBuffers[rowBufferIndices[0]];
+    const row1 = rowBuffers[rowBufferIndices[1]];
     const outRow = dy * dstWidth * 3;
     for (let dx = 0; dx < dstWidth * 3; dx++) {
       const value =
@@ -173,7 +191,7 @@ export function preprocessNailTextureImage(
       const sourceRow = y * resizedWidth * 3 + channel;
       const targetRow = channelBase + (padTop + y) * inputSize + padLeft;
       for (let x = 0; x < resizedWidth; x++) {
-        tensorData[targetRow + x] = Math.fround(resized[sourceRow + x * 3] / 255);
+        tensorData[targetRow + x] = NORMALIZED_CHANNEL_VALUES[resized[sourceRow + x * 3]];
       }
     }
   }

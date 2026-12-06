@@ -33,6 +33,7 @@ export function getArSegMaskContourPolygons(
     }
   }
   const polygons: ArSegContourPolygon[] = [];
+  let originalPieceCount = 0;
   const sample = (column: number, row: number): Sample => ({
     x: column < 0 ? 0 : column >= mask.width ? mask.width : column + 0.5,
     y: row < 0 ? 0 : row >= mask.height ? mask.height : row + 0.5,
@@ -51,7 +52,7 @@ export function getArSegMaskContourPolygons(
       }
     }
     if (clipped.length < 3) return true;
-    if (polygons.length >= maxPolygons) return false;
+    if (originalPieceCount >= maxPolygons) return false;
     // Explicit clipping avoids corner bridges when letterbox extends offscreen.
     let mapped = clipped.map(p => ({ x: mask.originX + p.x * mask.scaleX, y: mask.originY + p.y * mask.scaleY }));
     for (const [axis, bound, keepGreater] of [
@@ -71,7 +72,10 @@ export function getArSegMaskContourPolygons(
       }
       mapped = next;
     }
-    if (mapped.length >= 3) polygons.push(mapped);
+    if (mapped.length >= 3) {
+      polygons.push(mapped);
+      originalPieceCount++;
+    }
     return true;
   };
   // A cell with four negative corners has a negative bilinear center too.
@@ -83,7 +87,29 @@ export function getArSegMaskContourPolygons(
       const positive = corners.filter(p => p.value >= 0.5).length;
       if (!positive) continue;
       if (positive === 4) {
-        if (!append(corners)) return [];
+        // Merge adjacent full cells into one path while preserving the original
+        // cell count for the complexity guard. Mixed cells keep the exact path.
+        const sourceLeft = mask.originX + corners[0].x * mask.scaleX;
+        const sourceTop = mask.originY + corners[0].y * mask.scaleY;
+        const sourceBottom = mask.originY + corners[2].y * mask.scaleY;
+        let last = column;
+        if (sourceLeft >= 0 && sourceTop >= 0 && sourceBottom <= mask.sourceHeight) {
+          while (last < maxColumn) {
+            const topRight = sample(last + 2, row);
+            const bottomRight = sample(last + 2, row + 1);
+            if (topRight.value < 0.5 || bottomRight.value < 0.5 ||
+                mask.originX + topRight.x * mask.scaleX > mask.sourceWidth) break;
+            last++;
+          }
+        }
+        if (last > column) {
+          const count = last - column + 1;
+          if (originalPieceCount + count > maxPolygons) return [];
+          if (!append([corners[0], sample(last + 1, row),
+              sample(last + 1, row + 1), corners[3]])) return [];
+          originalPieceCount += count - 1;
+          column = last;
+        } else if (!append(corners)) return [];
         continue;
       }
       const center: Sample = { x: (corners[0].x + corners[2].x) / 2,
