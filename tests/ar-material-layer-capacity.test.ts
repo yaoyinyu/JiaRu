@@ -89,7 +89,7 @@ function harness(useBitmap = true) {
     NAIL_LAYER_SIZE_TOLERANCE: 0.15, NAIL_LAYER_LIGHT_TOLERANCE: 0.12,
     NAIL_LAYER_MIN_REBUILD_MS: 100, NAIL_LAYER_FALLBACK_REBUILD_MS: 2000,
     GESTURE_PRIOR_ENABLED: false, SEG_FUSION_ENABLED: false, EMPTY_SEG_CLIPS: new Map(),
-    TIPS: [4, 8, 12, 16, 20], DIPS: [3, 7, 11, 15, 19], PIPS: [2, 6, 10, 14, 18],
+    TIPS: [4, 8, 12, 16, 20], DIPS: [3, 7, 11, 15, 19], PIPS: [2, 6, 10, 14, 18], NAIL_MCPS: [1, 5, 9, 13, 17],
     VISIBILITY_EMA_ALPHA: 0.5, VISIBILITY_SMOOTH_THRESHOLD: 0.5,
     performance: { now: () => 10000 }, WORKER_OVERLAY_MAX_AGE_MS: 150, window: { devicePixelRatio: 1 },
     ema: (_previous: number, value: number) => value,

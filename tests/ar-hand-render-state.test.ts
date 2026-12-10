@@ -13,11 +13,14 @@ test("each hand and finger own independent smoothing, geometry and material slot
   const first = createArHandRenderState<object, object>("first");
   const second = createArHandRenderState<object, object>("second");
   first.smooth[0].tip.x = 0.3;
+  first.smooth[0].mcp.x = 0.4;
   first.layers[0] = {};
   first.visibility[0] = 1;
   first.surfaces[0] = { minX: -1, maxX: 1, minY: -1, maxY: 0.5, sequence: 1 };
   assert.ok(Number.isNaN(second.smooth[0].tip.x));
   assert.ok(Number.isNaN(first.smooth[1].tip.x));
+  assert.ok(Number.isNaN(second.smooth[0].mcp.x));
+  assert.ok(Number.isNaN(first.smooth[1].mcp.x));
   assert.equal(second.layers[0], null);
   assert.equal(second.surfaces[0], undefined);
   assert.ok(Number.isNaN(second.visibility[0]));
@@ -65,6 +68,7 @@ test("layout resets keep the same hand calibration and invalidate display geomet
   const adjustments = [{ widthScale: 1.4 }];
   state.calibration = { scale: 1.4, offset: 0.1, adjustments };
   state.smooth[0].tip.x = 0.3;
+  state.smooth[0].mcp = { x: 0.4, y: 0.5, z: 0.6 };
   state.visibility.fill(1);
   state.surfaces[0] = { minX: -1, maxX: 1, minY: -1, maxY: 0.5, sequence: 1 };
   state.smoothingSequence.fill(10);
@@ -82,6 +86,7 @@ test("layout resets keep the same hand calibration and invalidate display geomet
   assert.ok(state.visibilitySequence.every(value => value === undefined));
   assert.ok(state.geometrySequence.every(value => value === undefined));
   assert.ok(Number.isNaN(state.smooth[0].tip.x));
+  assert.ok(Object.values(state.smooth[0].mcp).every(Number.isNaN));
   assert.equal(state.orientation, "none");
 });
 

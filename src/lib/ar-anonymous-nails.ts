@@ -2,7 +2,6 @@ import {
   advanceArAnonymousNailTrack,
   arAnonymousMasksOverlap,
   getArAnonymousNailRender,
-  type ArAnonymousNailCanvasTransform,
   type ArAnonymousNailOptions,
   type ArAnonymousNailRender,
   type ArAnonymousNailTrack,
@@ -112,16 +111,6 @@ export function advanceArAnonymousNails(
   return { response, targets, nextId };
 }
 
-function projectedBounds(bounds: Bounds, transform: ArAnonymousNailCanvasTransform): Bounds {
-  const corners = [[bounds.left, bounds.top], [bounds.left, bounds.bottom],
-    [bounds.right, bounds.top], [bounds.right, bounds.bottom]].map(([x, y]) => ({
-    x: transform.a * x + transform.c * y + transform.e,
-    y: transform.b * x + transform.d * y + transform.f,
-  }));
-  return { left: Math.min(...corners.map(p => p.x)), right: Math.max(...corners.map(p => p.x)),
-    top: Math.min(...corners.map(p => p.y)), bottom: Math.max(...corners.map(p => p.y)) };
-}
-
 export function getArAnonymousNailRenders(
   response: ArSegKeyframeResponse,
   current: ArSegFrameIdentity,
@@ -135,16 +124,15 @@ export function getArAnonymousNailRenders(
     if (target.track.current.instance !== response.instances[target.instanceIndex]) return [];
     const render = getArAnonymousNailRender(instanceResponse(response, target.instanceIndex), current,
       { ...options, availablePathCount: 1 }, target.track);
-    return render ? [{ ...render, id: target.id, instanceIndex: target.instanceIndex,
-      bounds: projectedBounds(target.bounds, render.sourceTransform) }] : [];
+    return render ? [{ ...render, id: target.id, instanceIndex: target.instanceIndex }] : [];
   });
-  const contourConflicts = options.contourEnabled ? getArSegProjectionConflicts(candidates.map(candidate => {
+  const conflicts = getArSegProjectionConflicts(candidates.map(candidate => {
     const instance = response.instances[candidate.instanceIndex];
-    const contour = instance.contour?.length ? instance.contour : undefined;
+    const contour = options.contourEnabled && instance.contour?.length ? instance.contour : undefined;
     return { projection: candidate.sourceTransform, contour,
       runs: contour ? [] : getArSegMaskRunRectangles(instance.mask) };
-  })) : new Set<number>();
-  // Withhold both predictions when their projected bounds meet: no duplicate blend or crossed targets.
-  return candidates.filter((candidate, index) => !contourConflicts.has(index) && !candidates.some((other, otherIndex) =>
-    otherIndex !== index && overlaps(candidate.bounds, other.bounds)));
+  }));
+  // Match the actual filled paths, preserving foreground gaps and disjoint tilted nails.
+  // Real projected intersections still withhold every colliding target together.
+  return candidates.filter((_, index) => !conflicts.has(index));
 }

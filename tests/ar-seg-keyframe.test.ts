@@ -7,9 +7,11 @@ import {
   updateSegHits,
   assignArSegInstancesToFingers,
   buildArSegFingerTargets,
+  buildArSegForeshortenedHint,
+  getArSegForeshortenedProjection,
   type ArSegFingerTarget,
 } from "../src/lib/ar-seg-keyframe.ts";
-import type { ArSegMask } from "../src/lib/ar-seg-mask.ts";
+import { createArSegMask, type ArSegMask } from "../src/lib/ar-seg-mask.ts";
 
 const inst = (cx: number, cy: number, w = 0.05, h = 0.08, score = 0.8) => ({ cx, cy, w, h, angle: 0, score });
 
@@ -75,6 +77,57 @@ function target(bindingId = "hand-a", fingerId = 0, x = 0.5, y = 0.5): ArSegFing
 const sourceOptions = { sourceWidth: 1000, sourceHeight: 500 };
 const maskedInstance = (cx: number, cy: number) => ({ ...inst(cx, cy), mask: pixelMask(cx * 1000, cy * 500) });
 
+test("三维甲宽只随显式候选传递同源深度，缺省目标保持原字段", () => {
+  const landmarks = Array.from({ length: 21 }, () => ({ x: .5, y: .5, z: 0 }));
+  landmarks[4].z = -.05;
+  const hands = [{ bindingId: "a", landmarks }];
+  const original = buildArSegFingerTargets(hands);
+  assert.ok(original.every(t => !("distalDepth" in t)));
+  assert.deepEqual(buildArSegFingerTargets(hands, { physicalDistalWidth: false }), original);
+  const physical = buildArSegFingerTargets(hands, { physicalDistalWidth: true });
+  assert.equal(physical[0].distalDepth, -.05);
+  assert.deepEqual(physical.map(({ distalDepth: _depth, ...t }) => t), original);
+  assert.deepEqual(buildArSegFingerTargets([{ bindingId: "a", landmarks: landmarks.map(({ x, y }) => ({ x, y })) }],
+    { physicalDistalWidth: true }), original);
+});
+
+test("透视变短的末节保留真实甲宽，宽指腹仍被拒绝", () => {
+  const finger: ArSegFingerTarget = { bindingId: "a", fingerId: 0, tip: { x: .5, y: .5 }, base: { x: .5, y: .35 } };
+  const options = { sourceWidth: 1000, sourceHeight: 500 };
+  const nail = { ...inst(.5, .46), mask: pixelMask(500, 230, 80, 30) };
+  const pad = { ...inst(.5, .46), mask: pixelMask(500, 230, 110, 30) };
+  assert.deepEqual(assignArSegInstancesToFingers([finger], [nail], options), []);
+  for (const depth of [-.05, .05]) {
+    const target = { ...finger, distalDepth: depth };
+    assert.equal(assignArSegInstancesToFingers([target], [nail], options)[0]?.fingerId, 0);
+    assert.deepEqual(assignArSegInstancesToFingers([target], [pad], options), []);
+  }
+  assert.deepEqual(assignArSegInstancesToFingers([{ ...finger, distalDepth: 0 }], [nail], options), []);
+});
+
+test("三维甲宽按源宽换算深度，横竖比例不改变真实宽度保护", () => {
+  const options = { sourceWidth: 500, sourceHeight: 1000 };
+  const finger: ArSegFingerTarget = { bindingId: "a", fingerId: 0, tip: { x: .5, y: .5 },
+    base: { x: .5, y: .425 }, distalDepth: .1 };
+  const instance = (width: number) => ({ ...inst(.5, .48), mask: { ...pixelMask(250, 480, width, 30), ...options } });
+  assert.equal(assignArSegInstancesToFingers([finger], [instance(80)], options).length, 1);
+  assert.deepEqual(assignArSegInstancesToFingers([finger], [instance(110)], options), []);
+});
+
+test("三维甲宽不越过背向、分数、距离或非有限深度保护", () => {
+  const options = { sourceWidth: 1000, sourceHeight: 500 };
+  const finger: ArSegFingerTarget = { bindingId: "a", fingerId: 0, tip: { x: .5, y: .5 },
+    base: { x: .5, y: .35 }, distalDepth: .05 };
+  const nail = { ...inst(.5, .46), mask: pixelMask(500, 230, 80, 30) };
+  assert.deepEqual(assignArSegInstancesToFingers([{ ...finger, backFacing: true }], [nail], options), []);
+  assert.deepEqual(assignArSegInstancesToFingers([finger], [{ ...nail, score: .349 }], options), []);
+  const far = { ...inst(.8, .46), mask: pixelMask(800, 230, 80, 30) };
+  assert.deepEqual(assignArSegInstancesToFingers([finger], [far], options), []);
+  for (const distalDepth of [NaN, Infinity, -Infinity, 2, -2]) {
+    assert.deepEqual(assignArSegInstancesToFingers([{ ...finger, distalDepth }], [nail], options), []);
+  }
+});
+
 test("新关联使用真正五枚TIP并按手绑定，包含拇指", () => {
   const landmarks = Array.from({ length: 21 }, (_, index) => ({ x: index / 100, y: index / 200 }));
   const targets = buildArSegFingerTargets([{ bindingId: "a", landmarks }, { bindingId: "b", landmarks }]);
@@ -101,6 +154,49 @@ test("无实际mask及空mask都不给自动逐指正证据", () => {
   assert.deepEqual(assignArSegInstancesToFingers([target()], [empty], sourceOptions), []);
 });
 
+test("真实letterbox屏边薄片可关联到当前指尖，质心使用裁后源图面积", () => {
+  const data = new Uint8Array(128 * 44);
+  data[64] = 1;
+  const edge = createArSegMask({ width: 128, height: 44, data }, {
+    originalWidth: 1000, originalHeight: 333, inputSize: 512,
+    resizedWidth: 512, resizedHeight: 170, padLeft: 0, padTop: 171,
+    prototypeWidth: 128, prototypeHeight: 128,
+  });
+  assert.ok(edge);
+  const candidate = { ...inst(0.504, 0.003), mask: edge };
+  const finger: ArSegFingerTarget = {
+    bindingId: "edge-hand", fingerId: 2,
+    tip: { x: 0.504, y: 0 }, base: { x: 0.504, y: 40 / 333 },
+  };
+  const assigned = assignArSegInstancesToFingers([finger], [candidate], { sourceWidth: 1000, sourceHeight: 333 });
+  assert.equal(assigned.length, 1);
+  assert.equal(assigned[0].bindingId, "edge-hand");
+  assert.equal(assigned[0].fingerId, 2);
+});
+
+test("边缘细片与完整格按可见面积加权，等面积细网格保持相同归属", () => {
+  // The first 8px cell exposes only y=0..1; the next exposes y=1..9.
+  // Their visible-area centroid is y=4.5, rather than the two centers' mean 2.75.
+  const clipped: ArSegMask = {
+    width: 1, height: 2, data: new Uint8Array([1, 1]),
+    originX: 500, originY: -7, scaleX: 1, scaleY: 8,
+    sourceWidth: 1000, sourceHeight: 500,
+  };
+  const equivalent: ArSegMask = {
+    ...clipped, height: 9, data: new Uint8Array(9).fill(1), originY: 0, scaleY: 1,
+  };
+  const finger: ArSegFingerTarget = {
+    bindingId: "edge-hand", fingerId: 2,
+    tip: { x: 0.5005, y: 8 / 500 }, base: { x: 0.5005, y: 10 / 500 },
+  };
+  const candidate = { ...inst(0.5005, 4.5 / 500), mask: clipped };
+  for (const visible of [clipped, equivalent]) {
+    const result = assignArSegInstancesToFingers([finger], [{ ...candidate, mask: visible }], sourceOptions);
+    assert.equal(result.length, 1);
+    assert.equal(result[0].bindingId, "edge-hand");
+  }
+});
+
 test("两手实例顺序交换仍按binding和真实指位关联", () => {
   const targets = [target("left", 4, 0.2), target("right", 0, 0.8)];
   const result = assignArSegInstancesToFingers(targets, [maskedInstance(0.8, 0.5), maskedInstance(0.2, 0.5)], sourceOptions);
@@ -113,6 +209,15 @@ test("一个实例只分配给最接近的一指", () => {
   );
   assert.equal(result.length, 1);
   assert.equal(result[0].fingerId, 0);
+});
+
+test("明确背向目标保留原列表但不抢占邻指可见甲面", () => {
+  const targets = [{ ...target("a", 0, .5), backFacing: true }, target("a", 1, .52)];
+  const result = assignArSegInstancesToFingers(targets, [maskedInstance(.5, .5)], sourceOptions);
+  assert.equal(targets.length, 2);
+  assert.deepEqual(result.map(item => item.fingerId), [1]);
+  targets[0].backFacing = false;
+  assert.deepEqual(assignArSegInstancesToFingers(targets, [maskedInstance(.5, .5)], sourceOptions).map(item => item.fingerId), [0]);
 });
 
 test("两指等距争用或两枚重合mask的歧义保持拒贴", () => {
@@ -171,6 +276,89 @@ test("重复指位、错源尺寸及退化末节不产生归属", () => {
   const degenerate = target();
   degenerate.base = { ...degenerate.tip };
   assert.deepEqual(assignArSegInstancesToFingers([degenerate], [instance], sourceOptions), []);
+});
+
+test("末节朝镜头时用真实深度及中段方向关联可见宽甲", () => {
+  const tip = { x: .5, y: .5, z: -.04 };
+  const dip = { x: .5, y: .501, z: 0 };
+  const pip = { x: .5, y: .58, z: 0 };
+  const finger: ArSegFingerTarget = { bindingId: "a", fingerId: 2, tip, base: dip };
+  const visible = { ...inst(.5, .5), mask: pixelMask(500, 250, 22, 8) };
+  assert.deepEqual(assignArSegInstancesToFingers([finger], [visible], sourceOptions), []);
+  const hint = buildArSegForeshortenedHint({ tip, dip, pip }, { x: 1000, y: 500, z: 1000 });
+  assert.ok(hint);
+  assert.equal(hint.direction.x, 0);
+  assert.equal(hint.direction.y, -1);
+  assert.ok(Math.abs(hint.distalLength - Math.hypot(.5, 40)) < 1e-10);
+  finger.foreshortened = hint;
+  assert.equal(assignArSegInstancesToFingers([finger], [visible], sourceOptions).length, 1);
+  assert.deepEqual(assignArSegInstancesToFingers([{ ...finger, backFacing: true }], [visible], sourceOptions), []);
+  assert.deepEqual(assignArSegInstancesToFingers([finger, { ...finger, bindingId: "b" }], [visible], sourceOptions), []);
+  for (const offset of [15, 18, 20, 40]) {
+    const neighbor = { ...inst(.5 + offset / 1000, .5), mask: pixelMask(500 + offset, 250, 8, 8) };
+    assert.deepEqual(assignArSegInstancesToFingers([finger], [neighbor], sourceOptions), []);
+  }
+  const skin = { ...inst(.5, .5), mask: pixelMask(500, 250, 70, 8) };
+  assert.deepEqual(assignArSegInstancesToFingers([finger], [skin], sourceOptions), []);
+});
+
+test("退化提示要求真实深度、中段方向及有效尺度，常规投影忽略额外提示", () => {
+  const points = { tip: { x: .5, y: .5, z: -.04 }, dip: { x: .5, y: .501, z: 0 }, pip: { x: .5, y: .58, z: 0 } };
+  const scale = { x: 1000, y: 500, z: 1000 };
+  assert.equal(buildArSegForeshortenedHint({ ...points, tip: { ...points.tip, z: 0 } }, scale), undefined);
+  assert.equal(buildArSegForeshortenedHint({ ...points, pip: points.dip }, scale), undefined);
+  assert.equal(buildArSegForeshortenedHint({ ...points, tip: { ...points.tip, x: NaN } }, scale), undefined);
+  assert.equal(buildArSegForeshortenedHint(points, { ...scale, z: 0 }), undefined);
+  assert.equal(buildArSegForeshortenedHint({ ...points, tip: { ...points.tip, y: .48 } }, scale), undefined);
+  const regular = target();
+  const instance = maskedInstance(.5, .5);
+  const before = assignArSegInstancesToFingers([regular], [instance], sourceOptions);
+  for (const hint of [
+    { direction: { x: 0, y: -1 }, distalLength: 40 },
+    { direction: { x: NaN, y: 0 }, distalLength: Infinity },
+  ]) {
+    assert.deepEqual(assignArSegInstancesToFingers([{ ...regular, foreshortened: hint }], [instance], sourceOptions), before);
+  }
+  const degenerate = { ...regular, base: { ...regular.tip } };
+  for (const hint of [
+    { direction: { x: 0, y: 0 }, distalLength: 40 },
+    { direction: { x: 0, y: -2 }, distalLength: 40 },
+    { direction: { x: 0, y: -1 }, distalLength: 0 },
+    { direction: { x: 0, y: -1 }, distalLength: Infinity },
+  ]) assert.deepEqual(assignArSegInstancesToFingers([{ ...degenerate, foreshortened: hint }], [instance], sourceOptions), []);
+});
+
+test("画布4px回退门映回源像素后，缩小cover仍恢复宽甲且放大cover保留远段方向", () => {
+  const size = { x: 1000, y: 500, z: 1000 };
+  const joints = { tip: { x: .5, y: .5, z: -.04 }, dip: { x: .506, y: .5, z: 0 }, pip: { x: .506, y: .58, z: 0 } };
+  const mapHint = (cover: number) => {
+    const hint = buildArSegForeshortenedHint(joints, { x: size.x * cover, y: size.y * cover, z: size.z * cover });
+    return hint ? { ...hint, distalLength: hint.distalLength / cover, minimumLength: 4 / cover } : undefined;
+  };
+  assert.equal(mapHint(2), undefined, "6px source / 12px canvas keeps the real distal axis");
+  const hint = mapHint(.5);
+  assert.ok(hint);
+  assert.equal(hint.minimumLength, 8);
+  assert.deepEqual(hint.direction, { x: 0, y: -1 });
+  const finger: ArSegFingerTarget = { bindingId: "a", fingerId: 2, tip: joints.tip, base: joints.dip, foreshortened: hint };
+  const visible = { ...inst(.5, .5), mask: pixelMask(500, 250, 22, 8) };
+  assert.equal(assignArSegInstancesToFingers([finger], [visible], sourceOptions).length, 1);
+  for (const minimumLength of [0, -1, NaN, Infinity]) {
+    assert.deepEqual(assignArSegInstancesToFingers([{ ...finger, foreshortened: { ...hint, minimumLength } }], [visible], sourceOptions), []);
+  }
+  assert.equal(getArSegForeshortenedProjection({ direction: { x: 0, y: -1 }, distalLength: 1e-300, minimumLength: 1e-300 }, 0, 1000, 500), null);
+});
+
+test("放大cover中真实远段小于4源像素时，已通过画布门的提示保持可用", () => {
+  const joints = { tip: { x: .5, y: .5, z: -.003 }, dip: { x: .5, y: .501, z: 0 }, pip: { x: .5, y: .58, z: 0 } };
+  const canvas = buildArSegForeshortenedHint(joints, { x: 2000, y: 1000, z: 2000 });
+  assert.ok(canvas);
+  const hint = { ...canvas, distalLength: canvas.distalLength / 2, minimumLength: 2 };
+  assert.ok(hint.distalLength > 2 && hint.distalLength < 4);
+  const finger: ArSegFingerTarget = { bindingId: "a", fingerId: 2, tip: joints.tip, base: joints.dip, foreshortened: hint };
+  const visible = { ...inst(.5, .5), mask: pixelMask(500, 250, 1, 1) };
+  assert.equal(assignArSegInstancesToFingers([finger], [visible], sourceOptions).length, 1);
+  assert.deepEqual(assignArSegInstancesToFingers([{ ...finger, foreshortened: { ...hint, distalLength: 1 } }], [visible], sourceOptions), []);
 });
 
 test("自动分割关联是确定且一对一的", () => {

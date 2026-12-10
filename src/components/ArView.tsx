@@ -12,8 +12,10 @@ import {
   type NailGeometry,
 } from "@/lib/nail-geometry";
 import { resolveMediaPipeHandsAsset } from "@/lib/mediapipe-hands-assets";
+import { bindMediaPipeHandsResults, initializeMediaPipeHands } from "@/lib/mediapipe-hands-lifecycle";
 import { createArHandsWorkerTracker } from "@/lib/ar-hands-worker";
 import { createArCameraSession } from "@/lib/ar-camera-session";
+import { getArCameraErrorMessage, requestArCameraStream } from "@/lib/ar-camera-request";
 import { createBackgroundWatchdog, AR_BACKGROUND_STALL_MS } from "@/lib/ar-background-watchdog";
 import { createArWorkerTracker, type ArHandLandmark as Landmark } from "@/lib/ar-hand-tracker";
 import { createArHandIdentityTracker } from "@/lib/ar-hand-identity";
@@ -63,12 +65,17 @@ import {
 } from "@/lib/ar-hand-orientation";
 import {
   computeFingerNailOrientation,
+  NAIL_MCPS,
   computeHandDorsumNormal,
   fingerJointPoints,
   CURL_GEOMETRY_THRESHOLD,
   type FingerNailOrientation,
   type Vec3,
 } from "@/lib/ar-nail-orientation";
+import {
+  prepareArFingerPoseFrame, isArFingerPoseFrameCurrent, isArFingerPoseBackFacing,
+  type ArFingerPoseFrame,
+} from "@/lib/ar-finger-pose";
 import {
   bboxFromLandmarks,
   createRoiRequestSnapshot,
@@ -83,6 +90,7 @@ import {
 import {
   assignArSegInstancesToFingers,
   buildArSegFingerTargets,
+  buildArSegForeshortenedHint,
   getArSegEvidenceRejectionReason,
   isArSegEvidenceCurrent,
   shouldScheduleKeyframe,
@@ -143,6 +151,9 @@ const ROI_TRACKING_ENABLED = process.env.NEXT_PUBLIC_AR_ROI_TRACKING === "1";
 // 双手按钮 rollout 开关（M2）：默认单手，用户按钮开启双手
 const TWO_HAND_ENABLED = process.env.NEXT_PUBLIC_AR_TWO_HAND === "1";
 const SEG_FUSION_ENABLED = process.env.NEXT_PUBLIC_AR_SEG_FUSION === "1";
+// 实验几何只用于已有分割融合候选；默认关闭，仍须当前甲面像素证据。
+const THUMB_FLEXION_ENABLED = SEG_FUSION_ENABLED && process.env.NEXT_PUBLIC_AR_THUMB_FLEXION === "1";
+const SEG_PHYSICAL_WIDTH_ENABLED = SEG_FUSION_ENABLED && process.env.NEXT_PUBLIC_AR_SEG_PHYSICAL_WIDTH === "1";
 const SEG_HAND_CROP_ENABLED = process.env.NEXT_PUBLIC_AR_SEG_HAND_CROP === "1";
 const SEG_CONTOUR_ENABLED = process.env.NEXT_PUBLIC_AR_SEG_CONTOUR === "1";
 // 单请求在途；回包后取下一实际新帧，避免固定等待耗尽遮罩剩余寿命。
@@ -330,6 +341,9 @@ export function ArView({
   const [handCnt, setHandCnt] = useState(-1); // -1=未检测, 0=无手, N=有手
   const [diag, setDiag] = useState<string[]>([]);
   const [frameAspectRatio, setFrameAspectRatio] = useState(16 / 9);
+  const [cameraDeviceId, setCameraDeviceId] = useState<string>();
+  const [activeCameraDeviceId, setActiveCameraDeviceId] = useState("");
+  const [cameraDevices, setCameraDevices] = useState<MediaDeviceInfo[]>([]);
 
   const handStatesRef = useRef(new Map<string, HandRenderState>());
   const calibrationBindingRef = useRef<string | null>(null);
@@ -748,8 +762,13 @@ export function ArView({
     segClips: ReadonlyMap<number, SegRenderClip> = EMPTY_SEG_CLIPS,
     requirePixelEvidence = false,
     materialFrame?: ArVideoFrame,
+    preparedPose?: ArFingerPoseFrame,
   ) {
     const painted = Array<boolean>(5).fill(false);
+    if (preparedPose && (preparedPose.bindingId !== state.bindingId || preparedPose.identity.sequence !== frameSequence ||
+        preparedPose.canvasWidth !== w || preparedPose.canvasHeight !== h || preparedPose.zScale !== zScale ||
+        !materialFrame || preparedPose.identity.mediaTime !== materialFrame.mediaTime ||
+        preparedPose.identity.capturedAt !== materialFrame.observedAt)) return painted;
     const paintDeadline = materialFrame ? materialFrame.observedAt + WORKER_OVERLAY_MAX_AGE_MS : Infinity;
     const materialPipeline = preferLayerReadback || materialPipelineRef.current?.backend === "hands"
       ? materialPipelineRef.current : null;
@@ -765,15 +784,18 @@ export function ArView({
       const rawTip = lm[TIPS[f]];
       const rawDip = lm[DIPS[f]];
       const rawPip = lm[PIPS[f]];
+      const rawMcp = lm[NAIL_MCPS[f]];
       const color = colors[f] || "#E8A0BF";
       if (!rawTip || !rawDip) continue;
 
       // ── 时序平滑（先平滑关键点，再用平滑值做可见性判定）──
-      const s = state.smooth[f];
-      const advanceSmoothing = frameSequence === undefined || state.smoothingSequence[f] !== frameSequence;
+      const pose = preparedPose?.fingers[f];
+      if (preparedPose && !pose) continue;
+      const s = pose?.joints ?? state.smooth[f];
+      const advanceSmoothing = !preparedPose && (frameSequence === undefined || state.smoothingSequence[f] !== frameSequence);
       if (advanceSmoothing) {
         if (translation) {
-          for (const point of [s.tip, s.dip, s.pip]) {
+          for (const point of [s.tip, s.dip, s.pip, s.mcp]) {
             point.x += translation.x / w;
             point.y += translation.y / h;
           }
@@ -789,12 +811,17 @@ export function ArView({
           s.pip.y = ema(s.pip.y, rawPip.y);
           s.pip.z = ema(s.pip.z, rawPip.z);
         }
+        if (rawMcp) {
+          s.mcp.x = ema(s.mcp.x, rawMcp.x);
+          s.mcp.y = ema(s.mcp.y, rawMcp.y);
+          s.mcp.z = ema(s.mcp.z, rawMcp.z);
+        }
         state.smoothingSequence[f] = frameSequence;
       }
 
       // ── 四信号融合可见性判定（使用平滑后的值）──
       // 手心侧的手指不贴图；逐指独立判定支持混合态
-      const fo = (GESTURE_PRIOR_ENABLED || SEG_FUSION_ENABLED) && dorsumNormal
+      const fo = pose ? pose.orientation : (GESTURE_PRIOR_ENABLED || SEG_FUSION_ENABLED) && dorsumNormal
         ? computeFingerNailOrientation(fingerJointPoints(lm, f, s), dorsumNormal, { x: w, y: h, z: zScale })
         : null;
       const segClip = segClips.get(f);
@@ -1232,6 +1259,7 @@ export function ArView({
   };
 
   const resetCameraStart = () => {
+    teardownRef.current?.();
     setStatus("init");
     setStatusMsg("请点击按钮启动摄像头");
     setHandCnt(-1);
@@ -1239,6 +1267,36 @@ export function ArView({
     setRecognitionFailed(false);
     setUserStarted(false);
   };
+
+  const handleCameraChange = (deviceId: string) => {
+    if (!deviceId || deviceId === (cameraDeviceId ?? activeCameraDeviceId)) return;
+    // 先同步取消旧会话，再由 effect 创建新会话；迟到的授权与回包沿旧 signal 释放。
+    teardownRef.current?.();
+    setCameraDeviceId(deviceId);
+    handleStartCamera();
+  };
+
+  const cameraSelector = cameraDevices.length > 1 && (
+    <label className="flex max-w-full items-center gap-2 rounded-full border border-white/20 bg-black/70 px-3 text-xs text-white">
+      镜头
+      <select
+        aria-label="选择摄像头"
+        className="min-h-11 min-w-11 max-w-40 bg-transparent text-white focus-visible:outline-2 focus-visible:outline-[var(--coral)] disabled:opacity-60"
+        value={cameraDeviceId ?? activeCameraDeviceId}
+        disabled={status === "loading"}
+        onChange={event => handleCameraChange(event.target.value)}
+      >
+        {cameraDeviceId && !cameraDevices.some(device => device.deviceId === cameraDeviceId) && (
+          <option value={cameraDeviceId} className="bg-black">已选摄像头（不可用）</option>
+        )}
+        {cameraDevices.map((device, index) => (
+          <option key={device.deviceId} value={device.deviceId} className="bg-black">
+            {device.label || `摄像头 ${index + 1}`}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 
   // 用原生 DOM 事件启动，绕过 React 合成事件在移动端可能的延迟/不触发问题
   useEffect(() => {
@@ -1399,9 +1457,20 @@ export function ArView({
       paths: Map<number, Path2D>;
       runs: Map<number, ReturnType<typeof getArSegMaskRunRectangles>>;
     } | undefined;
+    interface PreparedHand {
+      lm: Landmark[];
+      state: HandRenderState;
+      decision: HandOrientationDecision;
+      stableOrientation: HandOrientation;
+      dorsumNormal: Vec3 | null;
+      renderNails: boolean;
+      translation?: { x: number; y: number };
+      pose?: ArFingerPoseFrame;
+    }
     let latestTrackedResult: {
       res: HandResults; frame: ArVideoFrame; identity: ArSegFrameIdentity; workerFrame: boolean;
       identities: ReturnType<typeof identityTracker.update>;
+      preparedHands: Map<number, PreparedHand>;
     } | undefined;
     let pendingSeg: {
       id: string;
@@ -1535,9 +1604,14 @@ export function ArView({
       lastHandBboxAtRef.current = Number.NEGATIVE_INFINITY;
       activeRoiRequest = null;
       handRecoverySelector.reset();
+      // 布局与姿态复位仍丢弃全部旧证据；未发送图像的 Worker 可继续预热。
+      // 在途推理必须终止，避免新旧请求并行；关闭会话仍立即释放 Worker。
+      const retireSegWorker = signal.aborted || pendingSeg?.sent === true;
       clearSegRequest();
-      segWorkerRef.current?.terminate();
-      segWorkerRef.current = null;
+      if (retireSegWorker) {
+        segWorkerRef.current?.terminate();
+        segWorkerRef.current = null;
+      }
       segEvidence = undefined;
       anonymousNailTrack = undefined;
       currentSegFrame = undefined;
@@ -1625,31 +1699,23 @@ export function ArView({
       session.close();
       cameraActiveChangeRef.current?.(false);
       setStatus("error");
-      setStatusMsg(message.includes("permission") || message.includes("权限") ? "摄像头权限被拒绝" : message.slice(0, 60));
+      setStatusMsg(getArCameraErrorMessage(error));
     }
 
     async function start() {
       try {
         // ── 步骤0: 检查浏览器能力 ──
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          setStatus("error");
-          setStatusMsg("浏览器不支持摄像头 API，请使用 Chrome 或 Safari");
-          log("× navigator.mediaDevices 不可用");
-          return;
+          throw new Error("浏览器不支持摄像头 API，请使用 Chrome 或 Safari");
         }
         if (!window.isSecureContext) {
-          setStatus("error");
-          setStatusMsg("摄像头需要 localhost 或 HTTPS 环境，请使用 http://localhost:3000/ar-tryon 打开");
-          log("× 当前页面不是安全上下文");
-          return;
+          throw new Error("摄像头需要 localhost 或 HTTPS 环境，请使用 http://localhost:3000/ar-tryon 打开");
         }
         try {
           const permission = await navigator.permissions?.query?.({ name: "camera" as PermissionName });
           if (signal.aborted) return;
           if (permission?.state === "denied") {
-            setStatus("error");
-            setStatusMsg("摄像头权限被拒绝；请在地址栏权限图标中允许后刷新。");
-            log("× 浏览器摄像头权限状态为 denied");
+            failSession(new DOMException("浏览器摄像头权限状态为 denied", "NotAllowedError"));
             return;
           }
         } catch {
@@ -1665,58 +1731,17 @@ export function ArView({
         log("1/7 请求摄像头权限...");
 
         // 优先获取高清标准比例画面；比例不一致时由展示层等比缩放并居中裁切。
-        let stream: MediaStream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: {
-              facingMode: { ideal: "user" },
-              width: { ideal: 1920 },
-              height: { ideal: 1080 },
-              frameRate: { ideal: 30, max: 30 },
-            },
-            audio: false,
-          });
-        } catch (camErr) {
-          if (signal.aborted) return;
-          // 降级：不指定 facingMode
-          log("  首次尝试失败，降级尝试..." + (camErr instanceof Error ? ": " + camErr.message : ""));
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: {
-                width: { ideal: 1280 },
-                height: { ideal: 720 },
-                frameRate: { ideal: 30, max: 30 },
-              },
-              audio: false,
-            });
-          } catch (camErr2) {
-            if (signal.aborted) return;
-            // 再降级：完全无约束
-            log("  二次降级尝试..." + (camErr2 instanceof Error ? ": " + camErr2.message : ""));
-            try {
-              stream = await navigator.mediaDevices.getUserMedia({
-                video: true,
-                audio: false,
-              });
-            } catch (camErr3) {
-              if (signal.aborted) return;
-              const msg = camErr3 instanceof Error ? camErr3.message : String(camErr3);
-              log("× 摄像头获取失败: " + msg);
-              setStatus("error");
-              if (msg.includes("Permission") || msg.includes("permission") || msg.includes("denied") || msg.includes("NotAllowed")) {
-                setStatusMsg("摄像头权限被拒绝；请在浏览器设置中允许后重试");
-              } else if (msg.includes("NotFound") || msg.includes("device")) {
-                setStatusMsg("未找到摄像头设备");
-              } else if (msg.includes("NotReadable") || msg.includes("busy")) {
-                setStatusMsg("摄像头被占用，请关闭后重试");
-              } else {
-                setStatusMsg("摄像头不可用: " + msg.slice(0, 50));
-              }
-              return;
-            }
-          }
-        }
-        session.attachStream(stream);
+        const stream = await requestArCameraStream(
+          constraints => navigator.mediaDevices.getUserMedia(constraints), signal,
+          (attempt, error) => log(`  第${attempt}次摄像头尝试（降低约束）: ${error instanceof Error ? error.message : String(error)}`),
+          cameraDeviceId,
+        );
+        session.attachStream(stream, teardownToInit);
+        setActiveCameraDeviceId(stream.getVideoTracks()[0]?.getSettings().deviceId ?? "");
+        // 设备名在授权后读取；枚举失败仍继续使用已取得的摄像头。
+        void navigator.mediaDevices.enumerateDevices?.().then(devices => {
+          if (!signal.aborted) setCameraDevices(devices.filter(device => device.kind === "videoinput" && device.deviceId));
+        }).catch(() => {});
         // 相机获取后才启动停帧保护；权限等待期间由可见性与会话取消负责清理。
         lastFrameActivity = performance.now();
         session.own(createBackgroundWatchdog({
@@ -1816,7 +1841,7 @@ export function ArView({
             minTrackingConfidence: 0.5,
           });
           try {
-            await session.waitForTask(tracker.initialize(), scriptTimeout, "手部识别初始化超时（15s），请检查网络后重试");
+            await session.waitForTask(initializeMediaPipeHands(tracker), scriptTimeout, "手部识别初始化超时（15s），请检查网络后重试");
           } catch (error) {
             if (ownedByWorker) tracker.close();
             throw error;
@@ -2064,7 +2089,7 @@ export function ArView({
             const target = targets.find(item => item.bindingId === assignment.bindingId && item.fingerId === assignment.fingerId);
             const source = evidence.targets.find(item => item.bindingId === assignment.bindingId && item.fingerId === assignment.fingerId);
             const path = evidence.paths.get(assignment.instanceIndex);
-            if (!target || !source || !path) continue;
+            if (!target || target.backFacing || !source || !path) continue;
             const projection = getArSegMaskProjection(source, target, frame);
             if (!projection) continue;
             const runs = evidence.runs.get(assignment.instanceIndex);
@@ -2170,11 +2195,110 @@ export function ArView({
             lastSourceFrameAt = frame.observedAt;
             for (const bindingId of identities.retiredBindingIds) retireHandBinding(bindingId);
           }
+          function prepareTrackedHand(h: number): PreparedHand | undefined {
+            if (!cvs) return;
+            const lmRaw = res.multiHandLandmarks![h];
+            const rawHandedness = res.multiHandedness?.[h]?.label ?? null;
+            // 变换 landmarks 到 canvas 坐标系
+            const lm = lmRaw.map((p: { x: number; y: number; z: number }) => ({
+              x: tx2px(p.x) / cvs.width,  // 重新归一化
+              y: ty2py(p.y) / cvs.height,
+              z: p.z,
+            })) as Landmark[];
+
+            // 全局朝向检测（4 传感器融合判定）；候选逐甲判断另用甲板朝向和像素证据。
+            const palmZ = (lm[0].z + lm[5].z + lm[9].z + lm[17].z) / 4;
+            const knuckleZ = (lm[2].z + lm[6].z + lm[10].z + lm[14].z + lm[18].z) / 5;
+            const rawDepthDiff = palmZ - knuckleZ;
+            const assignment = identities.assignments.find(item => item.detectionIndex === h);
+            if (!assignment) return;
+            let state = handStatesRef.current.get(assignment.bindingId);
+            if (!state) {
+              state = createArHandRenderState<NailLayerSlot, NailFitAdjustment>(assignment.bindingId);
+              handStatesRef.current.set(assignment.bindingId, state);
+              if (!initialCalibrationBoundRef.current && !assignment.ambiguous) {
+                state.calibration = { scale: nailScaleRef.current, offset: nailOffsetRef.current, adjustments: nailAdjustmentsRef.current };
+                initialCalibrationBoundRef.current = true;
+              }
+            }
+            if (!calibrationBindingRef.current) {
+              const adjustments = Array.from({ length: 5 }, (_, finger) => ({
+                lengthScale: state!.calibration.scale, widthScale: state!.calibration.scale,
+                rootOffset: state!.calibration.offset, sideOffset: 0, rotationOffset: 0,
+                ...state!.calibration.adjustments?.[finger],
+              }));
+              // 首次绘制前补齐默认值，UI 回传同一校准时保持材质版本。
+              state.calibration = { ...state.calibration, adjustments };
+              calibrationBindingRef.current = state.bindingId;
+              calibrationChangeRef.current?.({
+                scale: state.calibration.scale, offset: state.calibration.offset, adjustments,
+              });
+            }
+            if (!repaint) state.palmDepth = ema(
+              state.palmDepth,
+              rawDepthDiff,
+              EMA_ALPHA_PALM
+            );
+            const smoothDepthDiff = state.palmDepth;
+
+            // 朝向拓扑基于推理帧几何，必须使用 MediaPipe 原始 handedness。
+            // handFlip 只修正镜像后的用户可见左右手标签，不能影响朝向。
+            const decision = shouldRenderNails(lm, smoothDepthDiff, rawHandedness);
+            const stableOrientation = repaint ? state.orientation : updateStableOrientation(state, decision.orientation);
+            // M1 先验开启时：palm 不再整帧硬拒，改由逐指甲板朝向门控；
+            // 仅掌部中心出画仍整帧停贴。flag off 保持历史行为。
+            const dorsumNormal = GESTURE_PRIOR_ENABLED || SEG_FUSION_ENABLED
+              ? computeHandDorsumNormal(lm, decision.orientation, smoothDepthDiff, { x: cvs.width, y: cvs.height, z: vw * scale })
+              : null;
+            const renderNails = GESTURE_PRIOR_ENABLED || SEG_FUSION_ENABLED
+              ? true
+              : (decision.render && stableOrientation !== "palm");
+            let translation: ReturnType<typeof getCoherentPalmTranslation>;
+            if (splitPalmMotion && !repaint) {
+              if (frame && rawHandedness && renderNails &&
+                decision.orientation === "dorsum" && stableOrientation === "dorsum") {
+                const layout = `${cvs.width}:${cvs.height}:${vw}:${vh}`;
+                const points = lm.map(point => ({ x: point.x * cvs.width, y: point.y * cvs.height }));
+                const previous = state.previousPalmFrame;
+                if (previous?.layout === layout &&
+                  frame.mediaTime > previous.mediaTime && frame.mediaTime - previous.mediaTime <= 0.1) {
+                  translation = getCoherentPalmTranslation(previous.points, points);
+                }
+                state.previousPalmFrame = { points, layout, mediaTime: frame.mediaTime };
+              } else {
+                state.previousPalmFrame = undefined;
+              }
+            }
+            const pose = SEG_FUSION_ENABLED ? prepareArFingerPoseFrame(state, lm, currentSegFrame!,
+              cvs.width, cvs.height, vw * scale, dorsumNormal, translation,
+              { thumbFlexion: THUMB_FLEXION_ENABLED }) : undefined;
+            return { lm, state, decision, stableOrientation, dorsumNormal, renderNails, translation, pose };
+          }
           currentSegFrame = segFrameIdentity(frame);
-          if (!repaint && SEG_FUSION_ENABLED) latestTrackedResult = { res, frame, workerFrame, identity: currentSegFrame, identities };
+          const preparedHands = repaint && cached ? cached.preparedHands : new Map<number, PreparedHand>();
+          if (SEG_FUSION_ENABLED && !repaint) {
+            for (const item of identities.assignments) {
+              const prepared = prepareTrackedHand(item.detectionIndex);
+              if (prepared) preparedHands.set(item.detectionIndex, prepared);
+            }
+          }
+          if (!repaint && SEG_FUSION_ENABLED) latestTrackedResult = { res, frame, workerFrame, identity: currentSegFrame, identities, preparedHands };
           const segTargets = SEG_FUSION_ENABLED ? buildArSegFingerTargets(identities.assignments.map(item => ({
             bindingId: item.bindingId, landmarks: res.multiHandLandmarks![item.detectionIndex],
-          }))) : [];
+          })), { physicalDistalWidth: SEG_PHYSICAL_WIDTH_ENABLED }).map(target => {
+            const hand = [...preparedHands.values()].find(item => item.state.bindingId === target.bindingId);
+            const pose = hand?.pose;
+            const sameSourcePose = !!pose && isArFingerPoseFrameCurrent(pose, target.bindingId, currentSegFrame!);
+            const finger = sameSourcePose ? pose.fingers[target.fingerId] : undefined;
+            const canvasHint = finger ? buildArSegForeshortenedHint(finger.joints, {
+              x: cvs.width, y: cvs.height, z: vw * scale,
+            }) : undefined;
+            const foreshortened = canvasHint ? { ...canvasHint,
+              distalLength: canvasHint.distalLength / scale, minimumLength: 4 / scale,
+            } : undefined;
+            return { ...target, ...(foreshortened ? { foreshortened } : {}),
+              backFacing: sameSourcePose && isArFingerPoseBackFacing(finger) };
+          }) : [];
           if (!repaint && pendingSeg?.identity.sessionEpoch === trackingEpoch && pendingSeg.identity.sequence === frame.sequence &&
               pendingSeg.identity.mediaTime === frame.mediaTime) {
             pendingSeg.targets = segTargets;
@@ -2201,7 +2325,6 @@ export function ArView({
               setHandCnt(res.multiHandLandmarks.length);
             }
             for (let h = 0; h < res.multiHandLandmarks.length; h++) {
-              const lmRaw = res.multiHandLandmarks[h];
               const rawHandedness: "Left" | "Right" | null =
                 res.multiHandedness?.[h]?.label ?? null;
 
@@ -2222,76 +2345,9 @@ export function ArView({
                 setHandLabel(nextHandLabel);
               }
 
-              // 变换 landmarks 到 canvas 坐标系
-              const lm = lmRaw.map((p: { x: number; y: number; z: number }) => ({
-                x: tx2px(p.x) / cvs.width,  // 重新归一化
-                y: ty2py(p.y) / cvs.height,
-                z: p.z,
-              })) as Landmark[];
-
-              // 全局朝向检测（4 传感器融合判定）；候选逐甲判断另用甲板朝向和像素证据。
-              const palmZ = (lm[0].z + lm[5].z + lm[9].z + lm[17].z) / 4;
-              const knuckleZ = (lm[2].z + lm[6].z + lm[10].z + lm[14].z + lm[18].z) / 5;
-              const rawDepthDiff = palmZ - knuckleZ;
-              const assignment = identities.assignments.find(item => item.detectionIndex === h);
-              if (!assignment) continue;
-              let state = handStatesRef.current.get(assignment.bindingId);
-              if (!state) {
-                state = createArHandRenderState<NailLayerSlot, NailFitAdjustment>(assignment.bindingId);
-                handStatesRef.current.set(assignment.bindingId, state);
-                if (!initialCalibrationBoundRef.current && !assignment.ambiguous) {
-                  state.calibration = { scale: nailScaleRef.current, offset: nailOffsetRef.current, adjustments: nailAdjustmentsRef.current };
-                  initialCalibrationBoundRef.current = true;
-                }
-              }
-              if (!calibrationBindingRef.current) {
-                const adjustments = Array.from({ length: 5 }, (_, finger) => ({
-                  lengthScale: state!.calibration.scale, widthScale: state!.calibration.scale,
-                  rootOffset: state!.calibration.offset, sideOffset: 0, rotationOffset: 0,
-                  ...state!.calibration.adjustments?.[finger],
-                }));
-                // 首次绘制前补齐默认值，UI 回传同一校准时保持材质版本。
-                state.calibration = { ...state.calibration, adjustments };
-                calibrationBindingRef.current = state.bindingId;
-                calibrationChangeRef.current?.({
-                  scale: state.calibration.scale, offset: state.calibration.offset, adjustments,
-                });
-              }
-              if (!repaint) state.palmDepth = ema(
-                state.palmDepth,
-                rawDepthDiff,
-                EMA_ALPHA_PALM
-              );
-              const smoothDepthDiff = state.palmDepth;
-
-              // 朝向拓扑基于推理帧几何，必须使用 MediaPipe 原始 handedness。
-              // handFlip 只修正镜像后的用户可见左右手标签，不能影响朝向。
-              const decision = shouldRenderNails(lm, smoothDepthDiff, rawHandedness);
-              const stableOrientation = repaint ? state.orientation : updateStableOrientation(state, decision.orientation);
-              // M1 先验开启时：palm 不再整帧硬拒，改由逐指甲板朝向门控；
-              // 仅掌部中心出画仍整帧停贴。flag off 保持历史行为。
-              const dorsumNormal = GESTURE_PRIOR_ENABLED || SEG_FUSION_ENABLED
-                ? computeHandDorsumNormal(lm, decision.orientation, smoothDepthDiff, { x: cvs.width, y: cvs.height, z: vw * scale })
-                : null;
-              const renderNails = GESTURE_PRIOR_ENABLED || SEG_FUSION_ENABLED
-                ? true
-                : (decision.render && stableOrientation !== "palm");
-              let translation: ReturnType<typeof getCoherentPalmTranslation>;
-              if (splitPalmMotion && !repaint) {
-                if (frame && rawHandedness && renderNails &&
-                  decision.orientation === "dorsum" && stableOrientation === "dorsum") {
-                  const layout = `${cvs.width}:${cvs.height}:${vw}:${vh}`;
-                  const points = lm.map(point => ({ x: point.x * cvs.width, y: point.y * cvs.height }));
-                  const previous = state.previousPalmFrame;
-                  if (previous?.layout === layout &&
-                    frame.mediaTime > previous.mediaTime && frame.mediaTime - previous.mediaTime <= 0.1) {
-                    translation = getCoherentPalmTranslation(previous.points, points);
-                  }
-                  state.previousPalmFrame = { points, layout, mediaTime: frame.mediaTime };
-                } else {
-                  state.previousPalmFrame = undefined;
-                }
-              }
+              const prepared = preparedHands.get(h) ?? (SEG_FUSION_ENABLED ? undefined : prepareTrackedHand(h));
+              if (!prepared) continue;
+              const { lm, state, decision, stableOrientation, dorsumNormal, renderNails, translation, pose } = prepared;
               if (traceFrame) {
                 window.dispatchEvent(new CustomEvent("jiaru:ar-orientation", {
                   detail: { renderNails, stableOrientation, reason: decision.reason, frameSequence: frame?.sequence, translation },
@@ -2310,7 +2366,7 @@ export function ArView({
                   frame?.sequence, traceFrame,
                   segClips?.get(state.bindingId),
                   SEG_FUSION_ENABLED || decision.orientation === "palm" || stableOrientation === "palm" || decision.reason === "手部出画面",
-                  frame,
+                  frame, pose,
                 );
                 for (let finger = 0; finger < 5; finger++) combinedVisibility[finger] ||= painted[finger];
                 workerOverlayPainted ||= painted.some(Boolean);
@@ -2454,12 +2510,12 @@ export function ArView({
               expireOverlay();
             }
           }
-          tracker.onResults(result => {
+          session.own(bindMediaPipeHandsResults(tracker, result => {
             if (!legacyConfiguring && activeLegacyFrame && preview.isCurrent(activePreviewTicket)) {
               if (ROI_TRACKING_ENABLED && twoHandRef.current) deferredPrimaryResult.current = result;
               else presentLegacyResult(result, activeLegacyFrame);
             }
-          });
+          }));
           configureHandCountRef.current = async maxHands => {
             desiredMaxHands = maxHands;
             if (legacyConfiguring) return;
@@ -2512,7 +2568,7 @@ export function ArView({
               const rt = new window.Hands({ locateFile: resolveMediaPipeHandsAsset });
               session.own(() => rt.close());
               rt.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
-              rt.onResults(r => {
+              session.own(bindMediaPipeHandsResults(rt, r => {
                 if (!preview.isCurrent(activePreviewTicket)) return;
                 const request = activeRoiRequest;
                 if (!request || request.epoch !== trackingEpoch || !isRoiRequestCurrent(request, activeRoiRequest, performance.now()) ||
@@ -2531,7 +2587,7 @@ export function ArView({
                   sequence: ++legacySequence, mediaTime: request.mediaTime, observedAt: request.capturedAt,
                   width: request.sourceWidth, height: request.sourceHeight,
                 });
-              });
+              }));
               roiTrackerRef.current = rt;
             }
             // 计时与源帧信息先冻结，画布准备和像素采集耗时一并计入请求年龄。
@@ -2562,7 +2618,7 @@ export function ArView({
               const rt = new window.Hands({ locateFile: resolveMediaPipeHandsAsset });
               session.own(() => rt.close());
               rt.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
-              rt.onResults(r => {
+              session.own(bindMediaPipeHandsResults(rt, r => {
                 if (!preview.isCurrent(activePreviewTicket)) return;
                 const request = activeRoiRequest;
                 if (!request || request.epoch !== trackingEpoch ||
@@ -2582,7 +2638,7 @@ export function ArView({
                     width: request.sourceWidth, height: request.sourceHeight,
                   });
                 }
-              });
+              }));
               roiTrackerRef.current = rt;
             }
             const request = createRoiRequestSnapshot({ box, crop, sourceWidth: frame.width, sourceHeight: frame.height,
@@ -2612,7 +2668,7 @@ export function ArView({
 
           async function sendFrame(capturedFrame?: VideoFrame, sourceFrame?: ArVideoFrame) {
             if (signal.aborted || legacyConfiguring) return;
-            const ticket = preview.begin();
+            const ticket = preview.begin(capturedFrame?.timestamp);
             if (!ticket) return;
             activePreviewTicket = ticket;
             const revision = legacyRevision;
@@ -2923,19 +2979,20 @@ export function ArView({
           if (useWorkerCandidate && probeParameters?.get("arCapture") !== "track" &&
               typeof IntersectionObserver === "function") {
             previewObserver = new IntersectionObserver(entries => {
-              if (signal.aborted || !workerActive) return;
-              const entry = entries.find(item => item.target === video);
-              if (!entry || entry.isIntersecting === previewVisible) return;
-              previewVisible = entry.isIntersecting;
-              previewEpoch++;
-              if (!previewVisible) {
-                clearTimeout(overlayTimer);
-                expireOverlay();
-                resetTrackingGeometry();
-              } else {
-                hadFrameActivity = false;
-                previewResumedAt = performance.now();
-                lastFrameActivity = previewResumedAt;
+              for (const entry of entries) {
+                if (signal.aborted || !workerActive) return;
+                if (entry.target !== video || entry.isIntersecting === previewVisible) continue;
+                previewVisible = entry.isIntersecting;
+                previewEpoch++;
+                if (!previewVisible) {
+                  clearTimeout(overlayTimer);
+                  expireOverlay();
+                  resetTrackingGeometry();
+                } else {
+                  hadFrameActivity = false;
+                  previewResumedAt = performance.now();
+                  lastFrameActivity = previewResumedAt;
+                }
               }
             });
             previewObserver.observe(video);
@@ -2974,7 +3031,7 @@ export function ArView({
       cameraActiveChangeRef.current?.(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userStarted]);
+  }, [userStarted, cameraDeviceId]);
 
   const orientationPresentation = getHandOrientationPresentation(orientation);
 
@@ -3092,6 +3149,14 @@ export function ArView({
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/70 text-white">
           <span className="mb-3 inline-block h-10 w-10 animate-spin rounded-full border-4 border-white/25 border-t-white" aria-hidden="true" />
           <p className="text-sm px-6 text-center">{statusMsg}</p>
+          {status === "error" && <div className="mt-3 max-w-full px-4">{cameraSelector}</div>}
+          <button
+            type="button"
+            onClick={resetCameraStart}
+            className="mt-3 min-h-11 min-w-11 rounded-full border border-white/30 px-4 text-xs text-white hover:bg-white/10"
+          >
+            关闭摄像头
+          </button>
           {status === "error" && (
             <div className="mt-4 flex flex-col items-center gap-2 px-6 text-center">
               <p className="max-w-xs text-xs leading-5 text-white/85">
@@ -3144,6 +3209,7 @@ export function ArView({
       {/* 反转手 / 关闭摄像头 — 运行中控制按钮 */}
       {userStarted && status === "ready" && (
         <div className="absolute top-3 right-3 z-20 flex flex-col items-end gap-2">
+          {cameraSelector}
           {TWO_HAND_ENABLED && (
             <button
               type="button"
@@ -3172,7 +3238,7 @@ export function ArView({
                 return next;
               });
             }}
-            className={`px-2.5 py-1 text-[12px] rounded-full border transition-[transform,background-color,border-color,box-shadow,color]
+            className={`px-2.5 py-1 min-h-11 min-w-11 text-[12px] rounded-full border transition-[transform,background-color,border-color,box-shadow,color]
               ${handFlip
                 ? "bg-[var(--coral)] text-[var(--button-text)] border-[var(--coral)] shadow-sm shadow-pink-500/20"
                 : "bg-black/40 text-white/85 border-white/20 hover:bg-black/50"
@@ -3187,7 +3253,7 @@ export function ArView({
               // 焦点返回「开启摄像头」按钮：等 init 态按钮重新挂载后聚焦
               window.setTimeout(() => startBtnRef.current?.focus(), 80);
             }}
-            className="px-2.5 py-1 text-[12px] rounded-full border bg-black/40 text-white/85 border-white/20 hover:bg-black/50 transition-[transform,background-color,border-color,box-shadow,color]"
+            className="px-2.5 py-1 min-h-11 min-w-11 text-[12px] rounded-full border bg-black/40 text-white/85 border-white/20 hover:bg-black/50 transition-[transform,background-color,border-color,box-shadow,color]"
           >
             <span className="inline-flex items-center gap-1"><Icon name="x" className="h-3.5 w-3.5" />关闭摄像头</span>
           </button>

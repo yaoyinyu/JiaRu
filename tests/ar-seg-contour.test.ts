@@ -38,6 +38,31 @@ test("linear probability ramp locates a fractional edge at pixel-center coordina
   assert.deepEqual(Array.from(mask.data), [1, 0, 1, 0]);
 });
 
+test("mask decision threshold controls contour validation and interpolation", () => {
+  const probabilities = Float32Array.from([0.4, 0.6]);
+  const areas = new Map<number, number>();
+  for (const threshold of [0.3, 0.5, 0.7]) {
+    const mask: ArSegMask = {
+      width: 2, height: 1,
+      data: Uint8Array.from(probabilities, value => value >= threshold ? 1 : 0),
+      probabilityThreshold: threshold,
+      originX: 0, originY: 0, scaleX: 1, scaleY: 1, sourceWidth: 2, sourceHeight: 1,
+    };
+    const polygons = getArSegMaskContourPolygons(mask, probabilities);
+    areas.set(threshold, area(polygons));
+    assert.equal(polygons.length > 0, mask.data.some(value => value > 0));
+  }
+  assert.ok(Math.abs(areas.get(0.3)! - 2) < 1e-5);
+  assert.ok(Math.abs(areas.get(0.5)! - 1) < 1e-5);
+  assert.equal(areas.get(0.7), 0);
+
+  const legacyMask: ArSegMask = {
+    width: 2, height: 1, data: Uint8Array.from(probabilities, value => value >= 0.3 ? 1 : 0),
+    originX: 0, originY: 0, scaleX: 1, scaleY: 1, sourceWidth: 2, sourceHeight: 1,
+  };
+  assert.deepEqual(getArSegMaskContourPolygons(legacyMask, probabilities), []);
+});
+
 test("independent XY letterbox mapping clips all pieces at source boundaries", () => {
   const { mask, probabilities } = fixture([1, 1, 1, 1], 2,
     { originX: -0.5, originY: -1, scaleX: 2, scaleY: 3, sourceWidth: 3, sourceHeight: 4 });

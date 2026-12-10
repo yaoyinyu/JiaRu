@@ -22,6 +22,7 @@ export interface ArHandsCompatibleTracker {
 }
 
 let nextSession = 0;
+const HANDS_PROGRAM_PRECOMPILE_ENABLED = process.env.NEXT_PUBLIC_AR_HANDS_PRECOMPILE === "1";
 
 /** 同版 Hands 的后台入口；输入克隆归 Worker，原帧仍归相机循环。 */
 export function createArHandsWorkerTracker(createFallback: () => Promise<ArHandsCompatibleTracker>) {
@@ -98,7 +99,7 @@ export function createArHandsWorkerTracker(createFallback: () => Promise<ArHands
     return run(async () => {
       if (initialized) return;
       try {
-        const reply = await exchange("initialize", { options });
+        const reply = await exchange("initialize", { options, precompile: HANDS_PROGRAM_PRECOMPILE_ENABLED });
         if (reply.kind !== "ready" || JSON.stringify(reply.options) !== JSON.stringify(options)) throw new Error("Hands Worker 初始化配置失配");
       } catch (error) { await recover(error); }
       if (closed) throw closed;

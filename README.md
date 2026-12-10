@@ -2,7 +2,7 @@
 
 **Web 端美甲试色应用**：浏览器直接打开，上传照片试色、文字描述生成款式、或开启摄像头实时试戴。照片与摄像头帧默认留在本地处理。
 
-[![Next.js](https://img.shields.io/badge/Next.js-16.4.6-black?logo=next.js)](https://nextjs.org) [![React](https://img.shields.io/badge/React-19.2.4-61DAFB?logo=react)](https://react.dev) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript)](https://www.typescriptlang.org) [![Tailwind](https://img.shields.io/badge/Tailwind-4.x-06B6D4?logo=tailwindcss)](https://tailwindcss.com) ![whitepaper](https://img.shields.io/badge/whitepaper-v1.2.799-blue) ![business-model](https://img.shields.io/badge/business%20model-deployed-2ea043) ![completion](https://img.shields.io/badge/completion-PRODUCT%20HOLD-critical)
+[![Next.js](https://img.shields.io/badge/Next.js-16.4.6-black?logo=next.js)](https://nextjs.org) [![React](https://img.shields.io/badge/React-19.2.4-61DAFB?logo=react)](https://react.dev) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript)](https://www.typescriptlang.org) [![Tailwind](https://img.shields.io/badge/Tailwind-4.x-06B6D4?logo=tailwindcss)](https://tailwindcss.com) ![whitepaper](https://img.shields.io/badge/whitepaper-v1.2.902-blue) ![business-model](https://img.shields.io/badge/business%20model-deployed-2ea043) ![completion](https://img.shields.io/badge/completion-PRODUCT%20HOLD-critical)
 
 <p align="center">
   <img src="public/nail-gallery/hero-hand.jpg" width="30%" alt="手部真实素材">
@@ -11,7 +11,7 @@
 </p>
 <p align="center"><sub>仓库内真实素材：手部参考图 · Seedream 灵感图（<code>public/nail-gallery/</code>）</sub></p>
 
-> 当前状态同步至技术白皮书 **v1.2.799（2026-12-07）**；模型质量与下一步以白皮书和当前 Goal 为准。逐轮实验与历史失败见 [`dev-log/`](dev-log/) 和 [`docs/archive/`](docs/archive/)。
+> 当前状态同步至技术白皮书 **v1.2.902（2026-12-10）**；模型质量与下一步以白皮书和当前 Goal 为准。逐轮实验与历史失败见 [`dev-log/`](dev-log/) 和 [`docs/archive/`](docs/archive/)。
 
 ---
 
@@ -161,7 +161,7 @@ CI（Windows runner）执行 `npm ci` → 双 typecheck → lint → `test:ci` �
 | `public/nail-textures/`、`public/nail-gallery/` | 5 套 × 5 指纹理、6 张灵感图（运行时必需资产） |
 | `model/` | 训练、数据治理、审核脚本与本地报告（数据、权重、产物不入库） |
 | `scripts/`、`tests/`、`e2e/` | 发布治理与安全检查脚本、单元/契约测试、Playwright业务回归 |
-| `docs/`、`dev-log/` | 白皮书与专项规则、143 篇按天日志（2026-06-21 至今） |
+| `docs/`、`dev-log/` | 白皮书与专项规则、146 篇按天日志（2026-06-21 至今） |
 
 仓库只跟踪可运行代码、测试、配置模板、运行时必需资产与必要说明；模型权重、数据集、审核截图、训练输出及可重建的机器报告留在本机并由 `.gitignore` 隔离。
 
@@ -199,8 +199,12 @@ CI（Windows runner）执行 `npm ci` → 双 typecheck → lint → `test:ci` �
 | | `NEXT_PUBLIC_AR_HANDS_SAME_SDK_WORKER` | 默认关闭；设为 `1` 并重新构建，将同版 Hands 放入后台线程，使用原模型、WASM及 owned-v1 字节修复。相机新帧心跳期间完成首次编译预备，预备结果不上屏；原5秒停帧、150ms时效及主线程回退保持。资源生成或核对：`node scripts/prepare-mediapipe-hands-worker-runtime.mjs`（加 `--check` 只读）；验收进度见 [AR性能状态](docs/ar-render-performance-status.md) |
 | | `NEXT_PUBLIC_AR_HANDS_LIGHT_WORKER` | 默认关闭；设为 `1` 并重新构建，在 Hands 路径启用环境光异步采样，保留同步采样回退；验收结果和剩余事项见 [AR性能状态](docs/ar-render-performance-status.md) |
 | | `NEXT_PUBLIC_AR_HANDS_MATERIAL_WORKER` | 默认关闭；设为 `1` 并重新构建，在 Hands 路径独立启用材质 Worker，无需跟踪 Worker；保留主线程一帧最多一指故障回退。最新验证与待验项见 [AR性能状态](docs/ar-render-performance-status.md) |
+| | `NEXT_PUBLIC_AR_HANDS_PRECOMPILE` | 默认关闭；设为 `1` 并配合同版 Hands Worker（仅单手）后重新构建，按需加载绑定8项运行时资产的60程序／55份着色器库以缩短冷启动；扩展缺失、准备超时、加载失败或程序不匹配沿原SDK继续。开启前须先运行 `node scripts/prepare-mediapipe-hands-owned-runtime.mjs` 与 `node scripts/prepare-mediapipe-hands-worker-runtime.mjs` 生成 `hands/owned-v1/` 与 `hands/worker-v1/`（可重建、不入库），构建时会用 `scripts/check-ar-hands-program-library.mjs` 核对资产哈希；验收进度见 [AR性能状态](docs/ar-render-performance-status.md) |
 | | `NEXT_PUBLIC_MEDIAPIPE_HANDS_OWNED_PACKETS` | 默认关闭；设为 `1` 并重新构建，使用 `hands/owned-v1/` 下的创建端字节副本修复，供 AR 和参考图 Hands 共用。原模型与 WASM 保持；生成或只读核对使用 `node scripts/prepare-mediapipe-hands-owned-runtime.mjs`（加 `--check` 只读），验收进度见 [AR性能状态](docs/ar-render-performance-status.md) |
 | | `NEXT_PUBLIC_AR_MATERIAL_BURST` | 默认关闭；设为 `1` 并配合 Worker 候选，最多保留10个逐指最新材质描述，上一任务回包后连续提交；实际 Worker 任务保持一个在途，CPU回退每帧一指；验收进度见 [AR性能状态](docs/ar-render-performance-status.md) |
+| | `NEXT_PUBLIC_AR_SEG_FUSION` | 默认关闭；设为 `1` 并重新构建，启用复杂手势的分割融合候选，是 `NEXT_PUBLIC_AR_THUMB_FLEXION` 与 `NEXT_PUBLIC_AR_SEG_PHYSICAL_WIDTH` 的前置开关；真实甲缘和负例验收尚未完成，见 [复杂手势修复方案](docs/ar-gesture-repair-plan.md) |
+| | `NEXT_PUBLIC_AR_THUMB_FLEXION` | 默认关闭；设为 `1` 且同时开启 `NEXT_PUBLIC_AR_SEG_FUSION=1` 后重新构建，验证拇指局部屈曲朝向。保留当前像素、背向与150ms保护；真实甲缘及过伸/扭转负例待验，见 [复杂手势修复方案](docs/ar-gesture-repair-plan.md) |
+| | `NEXT_PUBLIC_AR_SEG_PHYSICAL_WIDTH` | 默认关闭；设为 `1` 且同时开启 `NEXT_PUBLIC_AR_SEG_FUSION=1` 后重新构建，用同源三维末节长度判断甲宽，修复弯指投影变短时的误拒。原分数、朝向和150ms保护保持；真实甲缘、运动及真机待验，见 [复杂手势修复方案](docs/ar-gesture-repair-plan.md) |
 | | `VLM_MATTE_URL` / `VLM_MATTE_TOKEN`、`ARK_VISION_MODEL`、`NAIL_CLOUD_MATTE_*`、`NAIL_CANDIDATE_*` | 本机精细抠图、云端识别与本机候选试用，均为可选辅助通道 |
 
 ```powershell
@@ -229,7 +233,7 @@ copy .env.local.example .env.local
 | [UI 设计规范](docs/ui-design-spec.md) / [开发规范](docs/coding-standards.md) / [技术架构](docs/technical-architecture.md) | 设计令牌、代码约定与架构选型 |
 | [深色模式设计](docs/dark-mode-design.md) | 双主题视觉、自动适配、手动入口、保真与验收范围 |
 | `docs/archive/` | 实验历史、历史变更、数据集契约史、[原生精度复验历史](docs/archive/whitepaper-native-precision-history.md) 九份归档，只增不改写 |
-| [`dev-log/`](dev-log/) | 143 篇按天日志；白皮书实质变更以「白皮书 v1.2.x」标记并入当日日志 |
+| [`dev-log/`](dev-log/) | 146 篇按天日志；白皮书实质变更以「白皮书 v1.2.x」标记并入当日日志 |
 
 全仓检索默认排除 `docs/archive/`；当前事实查白皮书与 Goal，历史证据按归档头部编号指向查找。
 

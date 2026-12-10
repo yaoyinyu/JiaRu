@@ -18,13 +18,30 @@ export function createArCameraSession(video: HTMLVideoElement) {
     else releases.push(resource);
   }
 
-  function attachStream(stream: MediaStream) {
+  function attachStream(stream: MediaStream, onEnded?: () => void) {
+    const tracks = stream.getTracks();
     own(() => {
-      for (const track of stream.getTracks()) release(() => track.stop());
+      for (const track of tracks) release(() => track.stop());
       if (video.srcObject === stream) video.srcObject = null;
     });
     if (signal.aborted) throw signal.reason;
     video.srcObject = stream;
+
+    function handleEnded() {
+      if (signal.aborted) return;
+      const isCurrent = video.srcObject === stream;
+      close();
+      if (isCurrent) onEnded?.();
+    }
+
+    const videoTracks = tracks.filter(track => track.kind === "video");
+    for (const track of videoTracks) track.addEventListener("ended", handleEnded);
+    own(() => {
+      for (const track of videoTracks) track.removeEventListener("ended", handleEnded);
+    });
+    // 授权返回前轨道也可能已结束，及时取消后续初始化。
+    if (videoTracks.some(track => track.readyState === "ended")) handleEnded();
+    if (signal.aborted) throw signal.reason;
   }
 
   function waitForVideo(

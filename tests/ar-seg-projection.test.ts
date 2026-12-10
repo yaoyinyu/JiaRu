@@ -33,6 +33,45 @@ test("stationary distal finger produces an identity source-pixel transform", () 
   assert.equal(matrix.f, 0);
 });
 
+test("朝镜头的短投影沿共同中段方向移动真实mask，原运动保护保持", () => {
+  const source: ArSegFingerTarget = {
+    ...target(), base: { x: .5, y: .401 },
+    foreshortened: { direction: { x: 0, y: -1 }, distalLength: 40 },
+  };
+  const identity = getArSegMaskProjection(source, source, size);
+  assert.ok(identity);
+  almost(identity.a, 1); almost(identity.b, 0); almost(identity.e, 0); almost(identity.f, 0);
+  const moved = { ...source, tip: { x: .505, y: .4 }, base: { x: .505, y: .401 } };
+  const matrix = getArSegMaskProjection(source, moved, size);
+  assert.ok(matrix);
+  almost(matrix.e, 5); almost(matrix.a, 1);
+  const jumped = { ...source, tip: { x: .508, y: .4 }, base: { x: .508, y: .401 } };
+  assert.equal(getArSegMaskProjection(source, jumped, size), null);
+  assert.equal(getArSegMaskProjection(source, { ...source, foreshortened: { direction: { x: 0, y: -1 }, distalLength: 60 } }, size), null);
+  assert.equal(getArSegMaskProjection(source, { ...source, foreshortened: { direction: { x: 1, y: 0 }, distalLength: 40 } }, size), null);
+  assert.equal(getArSegMaskProjection(source, { ...source, foreshortened: { direction: { x: 0, y: -2 }, distalLength: 40 } }, size), null);
+  assert.equal(getArSegMaskProjection(source, { ...source, foreshortened: undefined }, size), null);
+});
+
+test("cover映回的4px门贯通源轴大于4和真实长度小于4的两侧缩放", () => {
+  for (const [minimumLength, distalLength, sourceDx] of [[8, 40, 6], [2, 3, .5]]) {
+    const source: ArSegFingerTarget = {
+      ...target(), base: { x: .5 + sourceDx / 1000, y: .4 },
+      foreshortened: { direction: { x: 0, y: -1 }, distalLength, minimumLength },
+    };
+    const matrix = getArSegMaskProjection(source, source, size);
+    assert.ok(matrix);
+    almost(matrix.a, 1); almost(matrix.b, 0); almost(matrix.e, 0); almost(matrix.f, 0);
+    const shifted = { ...source, tip: { x: source.tip.x + .1 / 1000, y: source.tip.y },
+      base: { x: source.base.x + .1 / 1000, y: source.base.y } };
+    const moved = getArSegMaskProjection(source, shifted, size);
+    assert.ok(moved); almost(moved.e, .1);
+    for (const invalid of [0, -1, NaN, Infinity]) assert.equal(getArSegMaskProjection(source,
+      { ...source, foreshortened: { ...source.foreshortened!, minimumLength: invalid } }, size), null);
+    assert.equal(getArSegMaskProjection(source, { ...source, foreshortened: { ...source.foreshortened!, distalLength: minimumLength / 2 } }, size), null);
+  }
+});
+
 test("sideways motion maps source TIP and base to the current finger without changing scale", () => {
   const moved = target();
   moved.tip.x += 0.02;

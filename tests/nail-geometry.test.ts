@@ -131,6 +131,36 @@ test("depth-aware fit keeps nail width when the fingertip points toward the came
   assert.ok(geometry.length < geometry.width);
 });
 
+test("远端投影跨过4像素方向回退门时，甲面长宽和甲根连续", () => {
+  const geometries = [4.1, 4, 3.9, 1, 0].map(projectedLength => {
+    const points = perspectiveLandmarks({ tipY: 0.35 - projectedLength / 1000, tipZ: -0.1 });
+    const geometry = computeNailGeometry(points, 2, 1000, 1000);
+    assert.ok(geometry);
+    assert.ok(Math.abs(geometry.angle) < 1e-9);
+    return geometry;
+  });
+  for (const geometry of geometries.slice(1)) {
+    assert.ok(Math.abs(geometry.length - geometries[0].length) < 0.02);
+    assert.ok(Math.abs(geometry.width - geometries[0].width) < 0.04);
+  }
+  const before = geometries[1], after = geometries[2];
+  assert.ok(Math.abs(before.length - after.length) < 0.01);
+  assert.ok(Math.abs(before.width - after.width) < 0.01);
+  const rootY = (geometry: typeof before) => geometry.cy + geometry.length / 2;
+  assert.ok(Math.abs(rootY(before) - rootY(after)) < 0.2);
+});
+
+test("远端投影近零时中段只提供方向，完整远段退化则拒绝几何", () => {
+  const points = perspectiveLandmarks({ tipY: 0.35, tipZ: -0.1 });
+  points[NAIL_TIPS[2]].x += 0.001;
+  const geometry = computeNailGeometry(points, 2, 1000, 1000);
+  assert.ok(geometry);
+  assert.ok(Math.abs(geometry.angle) < 1e-9, "方向沿仍可观察的中段向上");
+  assert.ok(geometry.length < 17, "中段长度不替换真实远段的投影长度");
+  points[NAIL_TIPS[2]] = { ...points[NAIL_DIPS[2]] };
+  assert.equal(computeNailGeometry(points, 2, 1000, 1000), null);
+});
+
 test("rolled hand produces a non-orthogonal transverse axis and narrower nail", () => {
   const frontal = computeNailGeometry(perspectiveLandmarks(), 2, 800, 600, { zScale: 800 });
   const rolled = computeNailGeometry(

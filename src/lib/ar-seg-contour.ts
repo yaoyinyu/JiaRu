@@ -4,7 +4,7 @@ export type ArSegContourPolygon = { x: number; y: number }[];
 type Sample = { x: number; y: number; value: number };
 
 /**
- * Piecewise-linear 0.5 contour of model probabilities sampled at pixel centers.
+ * Piecewise-linear contour of model probabilities sampled at pixel centers.
  * Each mixed cell uses its bilinear center and four triangles, keeping ambiguous
  * saddles deterministic. Same-winding filled pieces preserve holes and islands.
  * Border samples extend to the content edge; all output is clipped to source bounds.
@@ -15,9 +15,11 @@ export function getArSegMaskContourPolygons(
   probabilities: Float32Array | undefined,
   maxPolygons = 16_384,
 ): ArSegContourPolygon[] {
+  const threshold = mask?.probabilityThreshold ?? 0.5;
   if (!hasUsableArSegMask(mask) || mask.width > 512 || mask.height > 512 ||
       !Number.isFinite(mask.originX + mask.width * mask.scaleX) ||
       !Number.isFinite(mask.originY + mask.height * mask.scaleY) ||
+      !Number.isFinite(threshold) || threshold < 0 || threshold > 1 ||
       !(probabilities instanceof Float32Array) || probabilities.length !== mask.data.length ||
       !Number.isSafeInteger(maxPolygons) || maxPolygons <= 0 || maxPolygons > 65_536) return [];
   // Reject malformed samples, including rounded values that change a binary decision.
@@ -25,7 +27,7 @@ export function getArSegMaskContourPolygons(
   for (let i = 0; i < probabilities.length; i++) {
     const value = probabilities[i];
     if (!Number.isFinite(value) || value < 0 || value > 1 ||
-        (value >= 0.5) !== !!mask.data[i]) return [];
+        (value >= threshold) !== !!mask.data[i]) return [];
     if (mask.data[i]) {
       const column = i % mask.width, row = Math.floor(i / mask.width);
       minColumn = Math.min(minColumn, column); maxColumn = Math.max(maxColumn, column);
@@ -44,11 +46,11 @@ export function getArSegMaskContourPolygons(
     const clipped: Sample[] = [];
     for (let i = 0; i < vertices.length; i++) {
       const a = vertices[i], b = vertices[(i + 1) % vertices.length];
-      const inside = a.value >= 0.5;
+      const inside = a.value >= threshold;
       if (inside) clipped.push(a);
-      if (inside !== (b.value >= 0.5)) {
-        const t = (0.5 - a.value) / (b.value - a.value);
-        clipped.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, value: 0.5 });
+      if (inside !== (b.value >= threshold)) {
+        const t = (threshold - a.value) / (b.value - a.value);
+        clipped.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, value: threshold });
       }
     }
     if (clipped.length < 3) return true;
@@ -84,7 +86,7 @@ export function getArSegMaskContourPolygons(
     for (let column = minColumn - 1; column <= maxColumn; column++) {
       const corners = [sample(column, row), sample(column + 1, row),
         sample(column + 1, row + 1), sample(column, row + 1)];
-      const positive = corners.filter(p => p.value >= 0.5).length;
+      const positive = corners.filter(p => p.value >= threshold).length;
       if (!positive) continue;
       if (positive === 4) {
         // Merge adjacent full cells into one path while preserving the original
@@ -97,7 +99,7 @@ export function getArSegMaskContourPolygons(
           while (last < maxColumn) {
             const topRight = sample(last + 2, row);
             const bottomRight = sample(last + 2, row + 1);
-            if (topRight.value < 0.5 || bottomRight.value < 0.5 ||
+            if (topRight.value < threshold || bottomRight.value < threshold ||
                 mask.originX + topRight.x * mask.scaleX > mask.sourceWidth) break;
             last++;
           }

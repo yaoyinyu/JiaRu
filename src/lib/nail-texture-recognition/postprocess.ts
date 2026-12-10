@@ -217,6 +217,26 @@ function decodeCandidateMask(
   const outputHeight = contentMaxY - contentMinY;
   const binary = new Uint8Array(outputWidth * outputHeight);
   const probabilities = includeProbabilities ? new Float32Array(binary.length) : undefined;
+  const probabilityBits = probabilities ? new Uint32Array(probabilities.buffer) : undefined;
+  const mask: NailMask = {
+    width: outputWidth,
+    height: outputHeight,
+    data: binary,
+    ...(probabilities ? { probabilities } : {}),
+    ...(probabilities && maskThreshold !== 0.5 ? { probabilityThreshold: maskThreshold } : {}),
+    originX: 0,
+    originY: 0,
+    scale: Math.max(
+      preprocess.originalWidth / outputWidth,
+      preprocess.originalHeight / outputHeight
+    ),
+  };
+  // Floor/ceil below preserve partially visible cells. Check the continuous box
+  // first so a box wholly in padding cannot be clamped into a source-edge cell.
+  if (modelBox.cx + modelBox.width / 2 <= padLeft ||
+      modelBox.cx - modelBox.width / 2 >= padLeft + resizedWidth ||
+      modelBox.cy + modelBox.length / 2 <= padTop ||
+      modelBox.cy - modelBox.length / 2 >= padTop + resizedHeight) return mask;
 
   const boxMinX = clamp(
     Math.floor(((modelBox.cx - modelBox.width / 2) / preprocess.inputSize) * width),
@@ -250,24 +270,22 @@ function decodeCandidateMask(
       }
       const outputX = x - contentMinX;
       const outputY = y - contentMinY;
-      binary[outputY * outputWidth + outputX] =
-        sigmoid(activation) >= maskThreshold ? 1 : 0;
-      if (probabilities) probabilities[outputY * outputWidth + outputX] = sigmoid(activation);
+      const index = outputY * outputWidth + outputX;
+      const probability = sigmoid(activation);
+      const included = probability >= maskThreshold;
+      binary[index] = included ? 1 : 0;
+      if (probabilities && probabilityBits) {
+        probabilities[index] = probability;
+        // Keep the original binary cutoff when nearest-float32 rounding crosses
+        // it. For nonnegative probabilities the adjacent IEEE bits move one ULP.
+        if ((probabilities[index] >= maskThreshold) !== included) {
+          probabilityBits[index] += included ? 1 : -1;
+        }
+      }
     }
   }
 
-  return {
-    width: outputWidth,
-    height: outputHeight,
-    data: binary,
-    ...(probabilities ? { probabilities } : {}),
-    originX: 0,
-    originY: 0,
-    scale: Math.max(
-      preprocess.originalWidth / outputWidth,
-      preprocess.originalHeight / outputHeight
-    ),
-  };
+  return mask;
 }
 
 function rawCandidateIou(left: RawDetectionCandidate, right: RawDetectionCandidate): number {

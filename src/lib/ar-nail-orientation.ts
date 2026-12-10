@@ -164,7 +164,8 @@ export function computeHandDorsumNormal(
 /**
  * 逐指甲板朝向先验。
  *
- * 手背单位法向依次经过 PIP（近段→中段）、DIP（中段→远段）的最短弧旋转。
+ * 先将手背法向投影到近段指骨的横截面，再经过 PIP、DIP 的最短弧旋转。
+ * 这一步包含指根倾斜，避免掌面法向沿骨段的分量一直传到甲板。
  * 累计屈曲角保留两关节角之和；旋转方向分别取各关节叉积，支持反向弯曲。
  * coordinateScale 与 computeHandDorsumNormal 使用同一三轴尺度合同。
  * 该先验沿骨段传递法向，手指绕自身长轴的扭转仍需额外视觉证据。
@@ -186,10 +187,22 @@ export function computeFingerNailOrientation(
   const middle = normalize(m3);
   if (!distal || !middle) return null;
 
+  const proximal = points.mcp ? normalize(diff3(points.pip, points.mcp, scale)) : middle;
+  if (!proximal) return null;
+  const alongProximal = dot(nailNormal, proximal);
+  if (alongProximal !== 0) {
+    const transverse = {
+      x: nailNormal.x - alongProximal * proximal.x,
+      y: nailNormal.y - alongProximal * proximal.y,
+      z: nailNormal.z - alongProximal * proximal.z,
+    };
+    // 骨段与掌面法向平行时，没有可靠的横截面方向可传递。
+    if (length(transverse) <= COLLINEAR_SIN_EPSILON) return null;
+    nailNormal = normalize(transverse);
+    if (!nailNormal) return null;
+  }
   let pipFlex = 0;
   if (points.mcp) {
-    const proximal = normalize(diff3(points.pip, points.mcp, scale));
-    if (!proximal) return null;
     const pipRotation = transportNormal(nailNormal, proximal, middle);
     if (!pipRotation) return null;
     nailNormal = pipRotation.normal;
@@ -216,17 +229,56 @@ export function computeFingerNailOrientation(
   };
 }
 
+/**
+ * 隔离候选：两关节同向弯曲时，以拇指局部曲线外侧估计甲面法向。
+ * 直指、反向屈曲或退化沿用掌面先验；该估计不能区分轴向扭转与过伸，
+ * 只能在显式候选及当前分割证据下验证，不能替代视觉朝向或负例验收。
+ */
+export function computeThumbNailOrientation(
+  points: FingerJointPoints,
+  dorsumNormal: Vec3,
+  coordinateScaleValue: OrientationCoordinateScale,
+): FingerNailOrientation | null {
+  const original = computeFingerNailOrientation(points, dorsumNormal, coordinateScaleValue);
+  const scale = coordinateScale(coordinateScaleValue);
+  if (!original || !scale || !points.mcp || original.curl <= CURL_GEOMETRY_THRESHOLD) return original;
+  const proximal = normalize(diff3(points.pip, points.mcp, scale));
+  const middle = normalize(diff3(points.dip, points.pip, scale));
+  const distal = normalize(diff3(points.tip, points.dip, scale));
+  if (!proximal || !middle || !distal) return original;
+  const firstHinge = cross(proximal, middle);
+  const secondHinge = cross(middle, distal);
+  if (length(firstHinge) <= COLLINEAR_SIN_EPSILON || length(secondHinge) <= COLLINEAR_SIN_EPSILON) return original;
+  const firstAxis = normalize(firstHinge);
+  const secondAxis = normalize(secondHinge);
+  if (!firstAxis || !secondAxis || dot(firstAxis, secondAxis) <= 0) return original;
+  const along = dot(proximal, distal);
+  const outside = {
+    x: proximal.x - along * distal.x,
+    y: proximal.y - along * distal.y,
+    z: proximal.z - along * distal.z,
+  };
+  if (length(outside) <= COLLINEAR_SIN_EPSILON) return original;
+  const nailNormal = normalize(outside);
+  if (!nailNormal) return original;
+  return { ...original, nailNormal,
+    facingCamera: nailNormal.z < -NAIL_FACING_COS,
+    edgeOn: Math.abs(nailNormal.z) <= NAIL_FACING_COS };
+}
+
 /** 供 ArView 以平滑关键点构造逐指关节点。 */
 export function fingerJointPoints(
   lm: readonly NailLandmark[],
   finger: number,
-  smoothed: { tip: NailLandmark; dip: NailLandmark; pip: NailLandmark },
+  smoothed: { tip: NailLandmark; dip: NailLandmark; pip: NailLandmark; mcp?: NailLandmark },
 ): FingerJointPoints {
   return {
     tip: smoothed.tip,
     dip: smoothed.dip,
     pip: smoothed.pip,
-    mcp: lm[NAIL_MCPS[finger]],
+    // The painter advances all four joints together; older direct callers may
+    // still provide only the three distal points.
+    mcp: smoothed.mcp ?? lm[NAIL_MCPS[finger]],
   };
 }
 

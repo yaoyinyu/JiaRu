@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { flattenDetectionRows } from "../src/lib/nail-texture-recognition/postprocess.ts";
+import { createArSegMask, hasUsableArSegMask } from "../src/lib/ar-seg-mask.ts";
+import { getArSegMaskContourPolygons } from "../src/lib/ar-seg-contour.ts";
 import {
   estimateMaskPrincipalAngle,
   postprocessNailTextureDetections,
@@ -43,8 +45,9 @@ test("optional continuous mask samples preserve candidate selection, binary pixe
   const legacy = postprocessNailTextureDetections(outputs, pre, options);
   const continuous = postprocessNailTextureDetections(outputs, pre, { ...options, includeMaskProbabilities: true });
   assert.equal(continuous.length, 1);
-  const { probabilities, ...mask } = continuous[0].mask!;
+  const { probabilities, probabilityThreshold, ...mask } = continuous[0].mask!;
   assert.ok(probabilities);
+  assert.equal(probabilityThreshold, undefined);
   assert.deepEqual({ ...continuous[0], mask }, legacy[0]);
   assert.equal(legacy[0].mask?.probabilities, undefined);
   assert.equal(mask.width, 4);
@@ -52,6 +55,105 @@ test("optional continuous mask samples preserve candidate selection, binary pixe
   assert.deepEqual(Array.from(mask.data), [0, 1, 0, 0, 0, 1, 0, 0]);
   assert.equal(probabilities[3], 0); // outside the model box, even though the prototype is nonzero
   assert.ok(probabilities[1] > 0.8 && probabilities[1] < 0.9);
+});
+
+test("连续概率的float32舍入保持微负、零和微正原二值判定，整甲轮廓有效", () => {
+  const pre = preprocessNailTextureImage({ width: 16, height: 16, data: new Uint8ClampedArray(1024) }, 16);
+  for (const activation of [-1e-7, -1e-8, 0, 1e-8, 1e-7]) {
+    const data = new Float32Array(64).fill(2);
+    data[18] = activation;
+    const outputs = { proto: { dims: [1, 1, 8, 8], data } };
+    const options = { detectionRows: [{ cx: 6, cy: 6, width: 4, length: 4, score: 0.9, coefficients: [1] }] };
+    const [legacy] = postprocessNailTextureDetections(outputs, pre, options);
+    const [candidate] = postprocessNailTextureDetections(outputs, pre, { ...options, includeMaskProbabilities: true });
+    const { probabilities, probabilityThreshold, ...binaryMask } = candidate.mask!;
+    assert.ok(probabilities instanceof Float32Array);
+    assert.deepEqual({ ...candidate, mask: binaryMask }, legacy);
+    assert.equal(probabilities[18] >= 0.5, !!binaryMask.data[18], `activation=${activation}`);
+    const mask = createArSegMask(candidate.mask, {
+      originalWidth: 16, originalHeight: 16, inputSize: 16,
+      resizedWidth: 16, resizedHeight: 16, padLeft: 0, padTop: 0,
+      prototypeWidth: 8, prototypeHeight: 8,
+    });
+    assert.equal(probabilityThreshold, undefined);
+    assert.ok(getArSegMaskContourPolygons(mask, probabilities).length > 0);
+    const invalid = probabilities.slice();
+    invalid[18] = NaN;
+    assert.deepEqual(getArSegMaskContourPolygons(mask, invalid), []);
+    invalid[18] = binaryMask.data[18] ? 0 : 1;
+    assert.deepEqual(getArSegMaskContourPolygons(mask, invalid), []);
+  }
+});
+
+test("可选概率在相邻非默认阈值及端点保持原二值字节", () => {
+  const pre = preprocessNailTextureImage({ width: 16, height: 16, data: new Uint8ClampedArray(1024) }, 16);
+  for (const threshold of [0, 0.3, 0.5, 0.7, Number.MIN_VALUE, 1]) {
+    const boundary = Math.log(threshold / (1 - threshold));
+    for (const activation of Number.isFinite(boundary)
+      ? [boundary - 1e-7, boundary - 1e-8, boundary, boundary + 1e-8, boundary + 1e-7, -1000, 1000]
+      : [-1000, 1000]) {
+      const outputs = { proto: { dims: [1, 1, 8, 8], data: new Float32Array(64).fill(activation) } };
+      const options = { maskThreshold: threshold,
+        detectionRows: [{ cx: 6, cy: 6, width: 4, length: 4, score: 0.9, coefficients: [1] }] };
+      const [legacy] = postprocessNailTextureDetections(outputs, pre, options);
+      const [candidate] = postprocessNailTextureDetections(outputs, pre, { ...options, includeMaskProbabilities: true });
+      assert.deepEqual(candidate.mask!.data, legacy.mask!.data);
+      assert.equal(candidate.mask!.probabilityThreshold, threshold === 0.5 ? undefined : threshold);
+      for (const index of [18, 19, 26, 27]) {
+        const probability = candidate.mask!.probabilities![index];
+        assert.ok(Number.isFinite(probability) && probability >= 0 && probability <= 1);
+        assert.equal(probability >= threshold, !!legacy.mask!.data[index], `threshold=${threshold}, activation=${activation}`);
+      }
+      const mapped = createArSegMask(candidate.mask, {
+        originalWidth: 16, originalHeight: 16, inputSize: 16,
+        resizedWidth: 16, resizedHeight: 16, padLeft: 0, padTop: 0,
+        prototypeWidth: 8, prototypeHeight: 8,
+      });
+      assert.equal(mapped?.probabilityThreshold, threshold === 0.5 ? undefined : threshold);
+      assert.ok(mapped && !("probabilities" in mapped), "大概率数组只保留在当前解码路径");
+      const contours = getArSegMaskContourPolygons(mapped, candidate.mask!.probabilities);
+      const continuousDecisionMatches = candidate.mask!.probabilities!.every((probability, index) =>
+        (probability >= threshold) === !!legacy.mask!.data[index]);
+      assert.equal(contours.length > 0, continuousDecisionMatches && legacy.mask!.data.some(value => value > 0),
+        `contour threshold=${threshold}, activation=${activation}`);
+    }
+  }
+  const defaultMask = postprocessNailTextureDetections({ proto: {
+    dims: [1, 1, 8, 8], data: new Float32Array(64).fill(2),
+  } }, pre, { detectionRows: [{ cx: 6, cy: 6, width: 4, length: 4, score: 0.9, coefficients: [1] }] })[0].mask!;
+  assert.equal(defaultMask.probabilities, undefined);
+  assert.equal(defaultMask.probabilityThreshold, undefined);
+});
+
+test("letterbox四侧纯画外和仅触边检测框保留候选但输出空mask，部分可见保留", () => {
+  for (const horizontal of [false, true]) {
+    const sourceWidth = horizontal ? 8 : 16, sourceHeight = horizontal ? 16 : 8;
+    const pre = preprocessNailTextureImage({ width: sourceWidth, height: sourceHeight,
+      data: new Uint8ClampedArray(sourceWidth * sourceHeight * 4) }, 16);
+    for (const [position, visible] of [[0, false], [2, false], [3, false],
+      [4, true], [5, true], [11, true], [12, true], [13, false], [14, false], [16, false]] as const) {
+      for (const includeMaskProbabilities of [false, true]) {
+        const row = { cx: horizontal ? position : 6, cy: horizontal ? 6 : position,
+          width: horizontal ? 2 : 4, length: horizontal ? 4 : 2, score: 0.9, coefficients: [1] };
+        const [candidate] = postprocessNailTextureDetections({ proto: {
+          dims: [1, 1, 8, 8], data: new Float32Array(64).fill(2),
+        } }, pre, { detectionRows: [row], includeMaskProbabilities });
+        assert.ok(candidate, "候选身份及分数保留");
+        assert.equal(candidate.id, "model-1");
+        assert.equal(candidate.score, 0.9);
+        const mask = createArSegMask(candidate.mask, {
+          originalWidth: sourceWidth, originalHeight: sourceHeight, inputSize: 16,
+          resizedWidth: pre.resizedWidth!, resizedHeight: pre.resizedHeight!,
+          padLeft: pre.padLeft!, padTop: pre.padTop!, prototypeWidth: 8, prototypeHeight: 8,
+        });
+        assert.equal(hasUsableArSegMask(mask), visible, `horizontal=${horizontal}, position=${position}`);
+        if (!visible) {
+          assert.ok(candidate.mask!.data.every(value => value === 0));
+          assert.ok(candidate.mask!.probabilities?.every(value => value === 0) ?? true);
+        }
+      }
+    }
+  }
 });
 
 test("preprocessNailTextureImage preserves every uint8 normalization value", () => {

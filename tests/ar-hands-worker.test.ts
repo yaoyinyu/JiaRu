@@ -214,3 +214,45 @@ test("Worker SDK patch replays exactly from the unchanged vendor and leaves orig
   assert(parsed.ok && parsed.reversible && parsed.checkOnly);
   assert.equal(parsed.files.length, 2);
 });
+
+test("precompile selection is fixed at build time and sent only with initialize", async () => {
+  const f = fixture();
+  try {
+    await f.ready();
+    assert.equal(f.worker.messages[0].data.precompile, process.env.NEXT_PUBLIC_AR_HANDS_PRECOMPILE === "1");
+    const work = f.tracker.send({ image: new f.Frame() as unknown as VideoFrame });
+    assert.equal(f.worker.latest.precompile, undefined);
+    f.worker.reply({ kind: "result", result: result() }); await work;
+  } finally { f.restore(); }
+});
+
+for (const scenario of ["enabled", "two-hands", "asset-failure", "send-failure"]) {
+  test("Worker optional precompile resource handling: " + scenario, async () => {
+    let callback: (r: object) => void;
+    let prepared = 0, finished = 0, disposed = 0, closed = 0;
+    const imports: string[][] = [], replies: Record<string, unknown>[] = [];
+    const precompile = { stats: { reason: "extension-unavailable" }, async prepare() { prepared++; }, finish() { finished++; }, dispose() { disposed++; } };
+    class Hands {
+      setOptions() {} onResults(cb: typeof callback) { callback = cb; } async initialize() {}
+      async send() { if (scenario === "send-failure") throw new Error("send failed"); callback(result()); }
+    }
+    const sandbox = {
+      self: { Hands, handsProgramLibrary: {}, createHandsProgramPrecompile: () => precompile,
+        onmessage: undefined as unknown as (e: { data: object }) => Promise<void>, postMessage: (r: Record<string, unknown>) => replies.push(r) },
+      importScripts(...urls: string[]) { imports.push(urls); if (scenario === "asset-failure" && urls[0].includes("library")) throw new Error("asset missing"); },
+      Number, Error, Object,
+    };
+    vm.runInNewContext(readFileSync("public/ar/hands-same-sdk.worker.js", "utf8"), sandbox);
+    await sandbox.self.onmessage({ data: { kind: "initialize", session: 1, id: 1, options: { ...options, maxNumHands: scenario === "two-hands" ? 2 : 1 }, precompile: true } });
+    await sandbox.self.onmessage({ data: { kind: "warmup", session: 1, id: 2, image: { displayWidth: 720, displayHeight: 1560, close() { closed++; } } } });
+    assert.equal(closed, 1);
+    if (scenario === "two-hands" || scenario === "asset-failure") {
+      assert.equal(prepared, 0); assert.equal(replies.at(-1)!.kind, "result");
+    } else {
+      assert.equal(prepared, 1); assert.equal(finished, 1);
+      assert.equal(disposed, scenario === "send-failure" ? 1 : 0);
+      assert.equal(replies.at(-1)!.kind, scenario === "send-failure" ? "error" : "result");
+    }
+    if (scenario === "two-hands") assert.equal(imports.length, 1);
+  });
+}

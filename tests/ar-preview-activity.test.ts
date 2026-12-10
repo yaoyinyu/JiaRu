@@ -23,12 +23,13 @@ function harness(supported = true) {
   });
   return {
     video, activity, calls,
-    visibility(visible: boolean) {
-      observerCallback!([{
+    visibility(visible: boolean) { this.visibilityBatch([visible]); },
+    visibilityBatch(states: boolean[]) {
+      observerCallback!(states.map((visible, index) => ({
         target: video, isIntersecting: visible, intersectionRatio: visible ? 1 : 0,
         boundingClientRect: {} as DOMRectReadOnly, intersectionRect: {} as DOMRectReadOnly,
-        rootBounds: null, time: 0,
-      }], {} as IntersectionObserver);
+        rootBounds: null, time: index,
+      })), {} as IntersectionObserver);
     },
     frame(mediaTime: number) { frameCallback!(mediaTime * 1000, { mediaTime } as VideoFrameCallbackMetadata); },
     restore() { activity.close(); if (original) Object.defineProperty(globalThis, "IntersectionObserver", original); else Reflect.deleteProperty(globalThis, "IntersectionObserver"); },
@@ -44,6 +45,43 @@ test("离屏及快速恢复均拒绝旧识别票据，等待恢复后的新视�
     h.video.currentTime = 2; const fresh = h.activity.begin(); assert.ok(h.activity.isCurrent(fresh));
     h.visibility(false); h.visibility(true); assert.equal(h.activity.isCurrent(fresh), false);
     assert.equal(h.calls.suspended, 2); assert.equal(h.calls.resumed, 2);
+  } finally { h.restore(); }
+});
+
+test("同批离屏再恢复使用最终可见状态，拒绝旧结果并等待新源像素", () => {
+  const h = harness();
+  try {
+    const old = h.activity.begin(100);
+    h.visibilityBatch([false, true]);
+    assert.equal(h.activity.isCurrent(old), false);
+    assert.equal(h.activity.canBegin(), false);
+    h.video.currentTime = 2;
+    assert.equal(h.activity.begin(200), undefined);
+    assert.ok(h.activity.isCurrent(h.activity.begin(201)));
+    assert.equal(h.calls.suspended, 1);
+    assert.equal(h.calls.resumed, 1);
+    assert.equal(h.calls.cancelled, 1);
+  } finally { h.restore(); }
+});
+
+test("同批恢复再离屏保持暂停，后续恢复及关闭清理正常", () => {
+  const h = harness();
+  try {
+    h.visibility(false);
+    h.visibilityBatch([true, false]);
+    h.video.currentTime = 2;
+    assert.equal(h.activity.canBegin(), false);
+    assert.equal(h.calls.suspended, 2);
+    assert.equal(h.calls.resumed, 1);
+    h.visibility(true);
+    h.video.currentTime = 3;
+    assert.equal(h.activity.begin(300), undefined);
+    assert.ok(h.activity.isCurrent(h.activity.begin(301)));
+    h.activity.close();
+    h.visibilityBatch([false, true]);
+    assert.equal(h.calls.suspended, 2);
+    assert.equal(h.calls.resumed, 2);
+    assert.equal(h.calls.disconnected, 1);
   } finally { h.restore(); }
 });
 
@@ -99,6 +137,40 @@ test("可见时保留原识别节奏，不新增视频帧观察器", () => {
     h.visibility(false); const requested = h.calls.requested;
     h.visibility(false); assert.equal(h.calls.requested, requested); assert.equal(h.calls.suspended, 1);
     h.visibility(true); assert.equal(h.calls.cancelled, 1);
+  } finally { h.restore(); }
+});
+
+test("恢复时播放时钟先走、源像素未换帧，等待实际新像素后才识别", () => {
+  const h = harness();
+  try {
+    const old = h.activity.begin(1_000_000); assert.ok(h.activity.isCurrent(old));
+    h.visibility(false); h.video.currentTime = 2;
+    h.visibility(true); h.video.currentTime = 2.01;
+    assert.equal(h.activity.begin(2_000_000), undefined);
+    h.video.currentTime = 2.02;
+    assert.equal(h.activity.begin(2_000_000), undefined);
+    assert.equal(h.activity.begin(1_999_999), undefined);
+    assert.equal(h.activity.begin(NaN), undefined);
+    const fresh = h.activity.begin(2_033_333);
+    assert.ok(h.activity.isCurrent(fresh));
+    assert.equal(h.activity.isCurrent(old), false);
+    h.video.currentTime = 2.05;
+    assert.ok(h.activity.isCurrent(h.activity.begin(2_066_666)));
+  } finally { h.restore(); }
+});
+
+test("每次离屏恢复分别建立源像素边界，关闭后的迟到帧无效", () => {
+  const h = harness();
+  try {
+    assert.ok(h.activity.begin(100));
+    for (const stamp of [200, 400]) {
+      h.visibility(false); h.video.currentTime++;
+      h.visibility(true); h.video.currentTime += 0.01;
+      assert.equal(h.activity.begin(stamp), undefined);
+      assert.ok(h.activity.isCurrent(h.activity.begin(stamp + 1)));
+    }
+    h.activity.close(); h.video.currentTime++;
+    assert.equal(h.activity.begin(1000), undefined);
   } finally { h.restore(); }
 });
 

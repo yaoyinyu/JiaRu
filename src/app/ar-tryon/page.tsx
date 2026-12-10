@@ -687,7 +687,7 @@ function ArTryonPageBody({
         ))}
       </nav>
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_390px]">
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_390px]">
         <section id="ar-camera-frame" className="overflow-hidden rounded-[30px] bg-[var(--surface)] p-3 shadow-[var(--neu-out-md)]  sm:p-5">
           <ArView
             nailColors={nailColors}
@@ -938,7 +938,7 @@ function ArTryonPageBody({
             </label>
           </div>
 
-          <div className="mb-3 flex justify-center gap-2">
+          <div className="mb-3 flex flex-wrap justify-center gap-2">
             {FINGER_NAMES.map((name, index) => (
               <button
                 key={index}

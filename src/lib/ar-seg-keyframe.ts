@@ -1,6 +1,6 @@
 import type { NailCoarseInstance } from "./nail-texture-recognition/stage-a-coarse.ts";
 import { hasUsableArSegMask, type ArSegMask } from "./ar-seg-mask.ts";
-import { NAIL_LENGTH_RATIOS, NAIL_WIDTH_RATIOS } from "./nail-geometry.ts";
+import { NAIL_LENGTH_RATIOS, NAIL_WIDTH_RATIOS, resolveNailDistalProjection, type NailLandmark } from "./nail-geometry.ts";
 import { arSegMasksOverlap } from "./ar-seg-mask-overlap.ts";
 
 export {
@@ -92,6 +92,53 @@ export interface ArSegFingerTarget {
   tip: TipPoint;
   /** Joint immediately before the actual fingertip, in normalized source coordinates. */
   base: TipPoint;
+  /** Same-source prepared pose: explicitly back-facing nails do not claim masks. */
+  backFacing?: boolean;
+  /** Optional SDK TIP.z − DIP.z; z uses the original source width as its unit. */
+  distalDepth?: number;
+  /** Same-source distal depth and middle-segment direction, in source pixels. */
+  foreshortened?: ArSegForeshortenedHint;
+}
+
+export interface ArSegForeshortenedHint {
+  direction: TipPoint;
+  distalLength: number;
+  /** Painter's 4px decision mapped into source pixels; omitted means 4 source pixels. */
+  minimumLength?: number;
+}
+
+/** Depth resolves a short 2D distal segment; the middle segment only supplies direction. */
+export function buildArSegForeshortenedHint(
+  joints: { tip: NailLandmark; dip: NailLandmark; pip: NailLandmark },
+  scale: { x: number; y: number; z: number },
+): ArSegForeshortenedHint | undefined {
+  if (![scale.x, scale.y, scale.z].every(value => Number.isFinite(value) && value > 0) ||
+    ![joints.tip, joints.dip, joints.pip].every(point => Number.isFinite(point.x) &&
+      Number.isFinite(point.y) && Number.isFinite(point.z ?? 0))) return undefined;
+  const projection = resolveNailDistalProjection(joints.tip, joints.dip, joints.pip, scale.x, scale.y, scale.z);
+  if (!projection || projection.distalLength >= 4) return undefined;
+  return {
+    direction: { x: projection.directionX / projection.directionLength, y: projection.directionY / projection.directionLength },
+    distalLength: projection.distal3d,
+  };
+}
+
+/** Shared short-axis interpretation for ownership and subsequent mask movement. */
+export function getArSegForeshortenedProjection(
+  hint: ArSegForeshortenedHint,
+  projectedLength: number,
+  sourceWidth: number,
+  sourceHeight: number,
+): { dx: number; dy: number; length: number; physicalLength: number } | null {
+  const minimumLength = hint.minimumLength ?? 4;
+  if (!Number.isFinite(minimumLength) || minimumLength <= 0 ||
+    !Number.isFinite(projectedLength) || projectedLength < 0 || projectedLength >= minimumLength ||
+    !finitePoint(hint.direction) || !Number.isFinite(hint.distalLength) ||
+    hint.distalLength < minimumLength || hint.distalLength > Math.hypot(sourceWidth, sourceHeight) ||
+    Math.abs(Math.hypot(hint.direction.x, hint.direction.y) - 1) > 1e-6) return null;
+  const length = Math.max(projectedLength, hint.distalLength * 0.24);
+  if (!Number.isFinite(length) || length <= 0 || length * length === 0) return null;
+  return { dx: hint.direction.x * length, dy: hint.direction.y * length, length, physicalLength: hint.distalLength };
 }
 
 export interface ArSegFingerAssignment {
@@ -120,8 +167,8 @@ function finitePoint(point: TipPoint | undefined): point is TipPoint {
 /** Actual TIPs are 4/8/12/16/20, including the thumb. Repeated binding IDs are rejected. */
 export function buildArSegFingerTargets(hands: readonly {
   bindingId: string;
-  landmarks: readonly TipPoint[];
-}[]): ArSegFingerTarget[] {
+  landmarks: readonly NailLandmark[];
+}[], options: { physicalDistalWidth?: boolean } = {}): ArSegFingerTarget[] {
   if (!Array.isArray(hands) || hands.length > 2) return [];
   const bindingCounts = new Map<string, number>();
   hands.forEach(hand => bindingCounts.set(hand.bindingId, (bindingCounts.get(hand.bindingId) ?? 0) + 1));
@@ -134,6 +181,10 @@ export function buildArSegFingerTargets(hands: readonly {
       fingerId,
       tip: { x: hand.landmarks[tipIndex].x, y: hand.landmarks[tipIndex].y },
       base: { x: hand.landmarks[tipIndex - 1].x, y: hand.landmarks[tipIndex - 1].y },
+      ...(options.physicalDistalWidth && hand.landmarks[tipIndex].z !== undefined &&
+        hand.landmarks[tipIndex - 1].z !== undefined ? {
+          distalDepth: hand.landmarks[tipIndex].z! - hand.landmarks[tipIndex - 1].z!,
+        } : {}),
     }));
   });
 }
@@ -148,14 +199,30 @@ function maskGeometry(mask: ArSegMask): MaskGeometry {
   let sumX = 0;
   let sumY = 0;
   let count = 0;
+  // A shared finite denominator keeps weights proportional to visible area,
+  // including extreme finite scales whose full-cell area would overflow.
+  const cellArea = Math.min(mask.scaleX, mask.sourceWidth) * Math.min(mask.scaleY, mask.sourceHeight);
   for (let index = 0; index < mask.data.length; index += 1) {
     if (!mask.data[index]) continue;
-    const x = mask.originX + (index % mask.width + 0.5) * mask.scaleX;
-    const y = mask.originY + (Math.floor(index / mask.width) + 0.5) * mask.scaleY;
-    if (x < 0 || x >= mask.sourceWidth || y < 0 || y >= mask.sourceHeight) continue;
-    sumX += x;
-    sumY += y;
-    count += 1;
+    const column = index % mask.width;
+    const row = Math.floor(index / mask.width);
+    const left = Math.max(0, mask.originX + column * mask.scaleX);
+    const right = Math.min(mask.sourceWidth, mask.originX + (column + 1) * mask.scaleX);
+    const top = Math.max(0, mask.originY + row * mask.scaleY);
+    const bottom = Math.min(mask.sourceHeight, mask.originY + (row + 1) * mask.scaleY);
+    if (left >= right || top >= bottom) continue;
+    const centerX = mask.originX + (column + 0.5) * mask.scaleX;
+    const centerY = mask.originY + (row + 0.5) * mask.scaleY;
+    const complete = mask.originX + column * mask.scaleX >= 0 &&
+      mask.originX + (column + 1) * mask.scaleX <= mask.sourceWidth &&
+      mask.originY + row * mask.scaleY >= 0 &&
+      mask.originY + (row + 1) * mask.scaleY <= mask.sourceHeight;
+    // Full cells retain their original center and weight exactly; clipped cells
+    // contribute only the area actually visible in the source image.
+    const weight = complete ? 1 : (right - left) * (bottom - top) / cellArea;
+    sumX += (complete ? centerX : (left + right) / 2) * weight;
+    sumY += (complete ? centerY : (top + bottom) / 2) * weight;
+    count += weight;
   }
   return { mask, cx: sumX / count, cy: sumY / count };
 }
@@ -168,12 +235,33 @@ function fingerMaskCost(
 ): number {
   const tx = target.tip.x * options.sourceWidth;
   const ty = target.tip.y * options.sourceHeight;
-  const bx = target.base.x * options.sourceWidth;
-  const by = target.base.y * options.sourceHeight;
-  const dx = tx - bx;
-  const dy = ty - by;
-  const length = Math.hypot(dx, dy);
-  if (length < 1) return 1;
+  let bx = target.base.x * options.sourceWidth;
+  let by = target.base.y * options.sourceHeight;
+  let dx = tx - bx;
+  let dy = ty - by;
+  let length = Math.hypot(dx, dy);
+  let physicalLength = length;
+  if (target.distalDepth !== undefined) {
+    if (!Number.isFinite(target.distalDepth)) return 1;
+    physicalLength = Math.hypot(length, target.distalDepth * options.sourceWidth);
+    if (physicalLength > Math.hypot(options.sourceWidth, options.sourceHeight)) return 1;
+  }
+  let foreshortened = false;
+  const minimumLength = target.foreshortened?.minimumLength ?? 4;
+  if (target.foreshortened && (!Number.isFinite(minimumLength) || minimumLength <= 0 || length < minimumLength)) {
+    const axis = getArSegForeshortenedProjection(target.foreshortened, length, options.sourceWidth, options.sourceHeight);
+    if (!axis) return 1;
+    physicalLength = axis.physicalLength;
+    // Keep the same minimum longitudinal projection as the painter. Physical
+    // size only restores nail width; proximity remains tied to the projected axis.
+    length = axis.length;
+    dx = axis.dx;
+    dy = axis.dy;
+    bx = tx - dx;
+    by = ty - dy;
+    foreshortened = true;
+  }
+  if (length < 1 && !foreshortened) return 1;
   const projection = ((geometry.cx - bx) * dx + (geometry.cy - by) * dy) / (length * length);
   // Permit long extensions past TIP, while excluding candidates behind the distal joint.
   if (projection < -0.3 || projection > 3) return 1;
@@ -189,9 +277,19 @@ function fingerMaskCost(
   const { mask } = geometry;
   for (let index = 0; index < mask.data.length; index += 1) {
     if (!mask.data[index]) continue;
-    const x = mask.originX + (index % mask.width + 0.5) * mask.scaleX;
-    const y = mask.originY + (Math.floor(index / mask.width) + 0.5) * mask.scaleY;
-    if (x < 0 || x >= mask.sourceWidth || y < 0 || y >= mask.sourceHeight) continue;
+    const column = index % mask.width;
+    const row = Math.floor(index / mask.width);
+    const left = Math.max(0, mask.originX + column * mask.scaleX);
+    const right = Math.min(mask.sourceWidth, mask.originX + (column + 1) * mask.scaleX);
+    const top = Math.max(0, mask.originY + row * mask.scaleY);
+    const bottom = Math.min(mask.sourceHeight, mask.originY + (row + 1) * mask.scaleY);
+    if (left >= right || top >= bottom) continue;
+    const completeX = mask.originX + column * mask.scaleX >= 0 &&
+      mask.originX + (column + 1) * mask.scaleX <= mask.sourceWidth;
+    const completeY = mask.originY + row * mask.scaleY >= 0 &&
+      mask.originY + (row + 1) * mask.scaleY <= mask.sourceHeight;
+    const x = completeX ? mask.originX + (column + 0.5) * mask.scaleX : (left + right) / 2;
+    const y = completeY ? mask.originY + (row + 0.5) * mask.scaleY : (top + bottom) / 2;
     const across = (-(x - bx) * dy + (y - by) * dx) / length;
     minAcross = Math.min(minAcross, across);
     maxAcross = Math.max(maxAcross, across);
@@ -200,7 +298,7 @@ function fingerMaskCost(
   if (nearest > radius) return 1;
   // A fingertip-near skin mask may span the whole finger or palm. Keep masks
   // within a generous nail-width envelope before they can become paint evidence.
-  const maxNailWidth = length * (NAIL_WIDTH_RATIOS[target.fingerId] / NAIL_LENGTH_RATIOS[target.fingerId]) * 1.05 +
+  const maxNailWidth = physicalLength * (NAIL_WIDTH_RATIOS[target.fingerId] / NAIL_LENGTH_RATIOS[target.fingerId]) * 1.05 +
     Math.max(mask.scaleX, mask.scaleY) * 0.5;
   const centerAcross = Math.abs((-(geometry.cx - bx) * dy + (geometry.cy - by) * dx) / length);
   const maxCenterAcross = maxNailWidth * MAX_NAIL_CENTER_LATERAL_RATIO +
@@ -295,7 +393,8 @@ export function assignArSegInstancesToFingers(
   const validTargets = targets.map((target, index) => ({ target, index })).filter(({ target, index }) =>
     typeof target.bindingId === "string" && target.bindingId.length > 0 &&
     Number.isInteger(target.fingerId) && target.fingerId >= 0 && target.fingerId < 5 &&
-    finitePoint(target.tip) && finitePoint(target.base) && keys.indexOf(keys[index]) === keys.lastIndexOf(keys[index]),
+    finitePoint(target.tip) && finitePoint(target.base) && keys.indexOf(keys[index]) === keys.lastIndexOf(keys[index]) &&
+    target.backFacing !== true,
   );
   const validInstances = instances.map((instance, index) => ({ instance, index })).filter(({ instance }) =>
     !!instance && [instance.cx, instance.cy, instance.w, instance.h, instance.angle, instance.score].every(Number.isFinite) &&

@@ -6,6 +6,9 @@ import { dirname, join } from "node:path";
 const require = createRequire(import.meta.url);
 const { loadEnvConfig } = createRequire(require.resolve("next/package.json"))("@next/env");
 loadEnvConfig(process.cwd());
+if (process.env.NEXT_PUBLIC_AR_HANDS_PRECOMPILE === "1") {
+  await import("./check-ar-hands-program-library.mjs");
+}
 if (process.argv.includes("--if-enabled") && process.env.NEXT_PUBLIC_AR_WORKER_CANDIDATE !== "1") {
   process.exit(0);
 }

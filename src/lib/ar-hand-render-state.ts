@@ -6,6 +6,7 @@ export interface ArFingerSmoothing {
   tip: { x: number; y: number; z: number };
   dip: { x: number; y: number; z: number };
   pip: { x: number; y: number; z: number };
+  mcp: { x: number; y: number; z: number };
 }
 
 /** A binding owns every value that may outlive one detected frame. */
@@ -45,6 +46,7 @@ export function createArHandRenderState<Layer, Adjustment>(
       tip: { x: NaN, y: NaN, z: NaN },
       dip: { x: NaN, y: NaN, z: NaN },
       pip: { x: NaN, y: NaN, z: NaN },
+      mcp: { x: NaN, y: NaN, z: NaN },
     })),
     visibility: Array<number>(5).fill(NaN),
     geometry: Array<NailGeometry | null>(5).fill(null),
@@ -98,7 +100,7 @@ export function resetArHandRenderGeometry<Layer, Adjustment>(
   preserveOrientation = false,
 ): void {
   for (const finger of state.smooth) {
-    for (const point of [finger.tip, finger.dip, finger.pip]) point.x = point.y = point.z = NaN;
+    for (const point of [finger.tip, finger.dip, finger.pip, finger.mcp]) point.x = point.y = point.z = NaN;
   }
   state.visibility.fill(NaN);
   state.geometry.fill(null);

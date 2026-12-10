@@ -1,6 +1,6 @@
 # AR 实时贴合性能状态
 
-核对：2026-12-07 00:17:48（北京时间）。状态：`ACTIVE`。本文件维护性能要求、现值、证据和唯一下一步；实现与配置见[白皮书§4.5](technical-whitepaper.md#45-ar-tryon-ar-试戴)。
+核对：2026-12-07 10:24:25（北京时间）。状态：`ACTIVE`。本文件维护性能要求、现值、证据和唯一下一步；实现与配置见[白皮书§4.5](technical-whitepaper.md#45-ar-tryon-ar-试戴)。
 
 ## 目标
 
@@ -18,31 +18,31 @@
 
 ## 当前状态
 
-1. **业务配置**：Hands默认按`1000 / 24`调度；原生取帧、SDK包修复、环境光、材质、同版Hands后台识别及新增真实新帧准入候选均默认关闭。新帧准入沿用原调度上限，按实际VideoFrame身份去重并保留同一像素至识别结束；能力缺失保留原视频路径。逐指绘制、同步材质重建和细节层共用150ms期限，原5秒停帧与身份连续性保护保持（E1）。
-2. **工程与构建身份**：516项AR相关测试、双类型及定向ESLint通过。新准入对照`7aSWhxaoUNQTniG2p3qBV`与组合候选`TsDAPksgcB05Xbrm8Yuo_`两套隔离构建完成；各冻结1000项文件，业务源码一致。旧构建继续保留各自结论（E1、E11、E12）。
-3. **实测性能**：新同源固定／扩容各三组30秒，共12窗及六组保守时延比较完整复算通过。组合候选30.282—30.319次/秒、间隔p95 46.1—47.3ms；新准入对照22.688—22.854次/秒，配对提升32.7%—33.5%。候选时延p95上界10.0—12.2ms，均低于对照下界37.4—42.0ms。全部测量窗重复输入为0，五指几何／绑定、150ms及释放通过（E12）。
-4. **长跑与回放**：新固定／扩容各10分钟完整独立复算通过：各18,185个唯一完整五指帧，分别30.303／30.303次/秒、间隔p95 46.8／47.4ms；20个完整分钟30.283—30.317次/秒、p95 46.3—47.7ms，全部达标。源帧／上传身份、五指几何／绑定、150ms、采集心跳及释放均通过，重复输入和资源取消0，最大完整五指空档65.9／71.5ms（E12）。
-5. **消费与终态**：新两场长跑36,903次SDK全部确认返回、退出取消0；累计确认下界335,651次、历史最多未确认9,249次。原runner、两collector及所属进程均正常退出，新长跑40,000预算已结项；ONNX新增0。离屏诊断另立1,600次上限、实际消费待结项。旧MSE未认领窗口及独立材质88,000次预算保持（E3、E4、E12）。
-6. **剩余问题与优先级**：新短窗、同条件时延和两场10分钟均已通过，默认开关保持关闭。下一步先测离屏期间的无效帧捕获，再按结果修复并复验，随后验证启动压力、纹理／校准切换、材质故障及完整生命周期。原6次／1次重复、查询未生效、8次Blob取消、SDK 404.3ms长尾、旧7次取消和32次预热停更继续保留（E8—E12）。
+1. **业务配置**：Hands默认按`1000 / 24`调度；新帧准入、原生取帧、SDK包修复、环境光、材质、同版Hands后台及新增预编译候选均默认关闭。`NEXT_PUBLIC_AR_HANDS_PRECOMPILE=1`配合同版Hands Worker、单手开启；按需加载60程序／55份去重着色器，绑定8个实际运行时资产。扩展缺失、准备超时、加载失败或程序不匹配沿原SDK路径继续；首次运行后恢复图形方法并释放未使用程序。源像素身份、150ms期限及5秒停帧保护保持（E1、E12）。
+2. **工程与构建身份**：最新同源对照`XLXitZykfflwpOVFkgbZ3`／组合`7200ANDEXz1lNKaXSgUGI`，1012项源码仅两份生成类型配置因构建目录不同。对照仅开启新帧准入，组合沿原生轨道／SDK包修复／环境光／同版Hands后台配置，预编译关闭。前轮570项AR、双类型、ESLint及双构建按同业务字节继承，本轮新增对照生产构建通过。首版后检误比较生成路径，失败保留，另版逐项核实两处目录变化后承接原构建（E1、E12）。
+3. **最新短窗性能**：最新回调释放／布局修复构建的固定／扩容各三组30秒、共12窗及六组严格时延比较完整复算通过。组合30.286—30.330次/秒、间隔p95 46.9—47.4ms；新帧准入对照22.754—22.821次/秒，配对提升32.9—33.2%。候选时延p95上界9.8—10.4ms，低于各配对对照下界36.2—38.1ms。测量窗重复源帧0，完整五指几何／绑定、150ms、追踪关闭、资源及退出门通过（E12）。
+4. **前序长跑及最新待验**：最新修复构建固定10分钟已通过，完整五指30.302次/秒、间隔p95 46.9ms；扩容10分钟运行中。前序固定／扩容各10分钟完整独立复算通过：各18,185个唯一完整五指帧，均30.303次/秒、间隔p95 46.8／47.4ms；20个完整分钟30.283—30.317次/秒、p95 46.3—47.7ms，全部达标。源帧／上传身份、五指几何／绑定、150ms、采集心跳及释放通过，重复输入和资源取消0（E12）。
+5. **消费与终态**：本轮12场共11,300提交、11,298确认，新增最多未确认2次；累计确认下界363,550次、历史最多未确认上界25,382次，ONNX新增0。各场1600预算独立记账，未用余额及历史封存沿E12读取。全部源轨／视频、帧／reader、识别器与Worker释放，所属浏览器、Next及视频服务终态通过；旧失败与消费保持。
+6. **交互与待验**：默认／组合各六种正常及200%整页缩放、共72组原生鼠标／触摸拖动已通过；甲根移动、甲尖调长、侧边调宽与实际滑杆、镜像及画布矩形一致，无横向溢出，退出后纹理回收。纹理替换／取消／删除／12次启停／卸载及SDK回调解绑沿前轮证据保持。最新长跑与整体堆稳定性待验；预编译时延失败、Tasks／20帧／镜头／旧回包等结果沿E12保留，物理镜头、真人和移动真机按用户安排后补。
 
 ### 证据与适用范围
 
-新配对采用Chrome158、390×844视口、DPR2.5、720×1560 captureStream，`arTrace=0`。两臂均编译新帧准入；对照保持原24次/秒上限，其余七个性能开关全关；组合候选开启原生轨道取帧、SDK包修复、环境光及同版Hands后台，材质和Tasks Worker关闭。固定／扩容原编码视频分别4／40秒，以MediaSource一次追加并循环，实际分支和上传身份均已核实。新12窗、六组时延及两场10分钟均已完整独立复算通过；SDK时钟和上传观察用于有界时延，物理相机时延、真人及四类移动真机待验。
+最新配对及前序长跑采用Chrome158、390×844视口、DPR2.5、720×1560 captureStream，`arTrace=0`。两臂均编译新帧准入；对照保持原24次/秒上限，其余七个性能开关全关；组合候选开启原生轨道取帧、SDK包修复、环境光及同版Hands后台，材质和Tasks Worker关闭。固定／扩容原编码视频分别4／40秒，以MediaSource一次追加并循环，实际分支和上传身份均已核实。最新12窗及六组时延、前序构建两场10分钟均已完整独立复算通过；SDK时钟和上传观察用于有界时延，物理相机时延、真人及四类移动真机待验。
 
 | 编号 | 证据入口与范围 |
 | --- | --- |
-| E1 | [新同源两臂构建](../.tmp/ar-perf/ar-fresh-pairs-20261206-v1.builds.json)、[新准入工程检查](../.tmp/ar-perf/ar-fresh-video-20261206-v1/checks-v2.json)、[新准入冻结构建](../.tmp/ar-perf/ar-fresh-video-20261206-v1/builds.json)、[原工程检查](../.tmp/ar-perf/ar-paint-deadline-20261206-v1/checks-v3.json)、[同源两臂构建](../.tmp/ar-perf/ar-paint-deadline-pairs-20261206-v1.builds.json)、[前轮扩容短窗](../.tmp/ar-perf/ar-paint-deadline-short-20261206-v2.audit-v1.json)。源码检查与构建身份。 |
+| E1 | [最新同源新帧对照／组合](../.tmp/ar-perf/ar-release-pairs-20261207-v1.builds.json)、[默认／组合原构建](../.tmp/ar-perf/ar-results-release-build-20261207-v2/builds.json)。工程检查和前序身份沿E12读取。 |
 | E3 | [独立材质24窗](../.tmp/ar-perf/ar-hands-memoryview-acceptance-20261206-v1.short-audit.json)、[两组时延回退](../.tmp/ar-perf/ar-hands-memoryview-acceptance-20261206-v1.latency-analysis-v1.json)。原判决及独立未消费长跑预算。 |
 | E4 | [快照失败及消费](../.tmp/ar-perf/ar-gpu-pairs-20261206-v1.audit-v1.json)、[时钟失败及消费](../.tmp/ar-perf/ar-gpu-pairs-20261206-v2.audit-v3.json)、[整数时钟控制](../.tmp/ar-perf/ar-worker-clock-grid-20261206-v1.json)。历史失败、预留与取消保持；整数比较沿用原时钟区间。 |
-| E8 | [新准入配对与长跑接续](archive/whitepaper-experiment-history.md#ar-fresh-pairs-20261206)、[前轮结项与整理记录](archive/whitepaper-experiment-history.md#ar-gpu-soak-close-20261206)、[固定长跑前状态](archive/whitepaper-experiment-history.md#ar-gpu-fixed-soak-20261206)、[配对接续历史](archive/whitepaper-experiment-history.md#ar-gpu-pairs-20261206)、[旧组合长跑](archive/whitepaper-experiment-history.md#ar-package-soak-20261206)。旧状态快照、失败及消费。 |
+| E8 | [前轮诊断与整理前快照](archive/whitepaper-experiment-history.md#ar-track-end-20261207)、[正式配对与长跑接续](archive/whitepaper-experiment-history.md#ar-fresh-pairs-20261206)、[前轮结项与历史入口](archive/whitepaper-experiment-history.md#ar-gpu-soak-close-20261206)。旧指标、构建、失败及消费沿归档读取。 |
 | E9 | [实际SDK取证](../.tmp/ar-perf/ar-gpu-live-audit-20261206-v1.json)、[GPU35项](../.tmp/ar-perf/ar-gpu-readback-audit-20261206-v2.json)、[GL错误保留](../.tmp/ar-perf/ar-gpu-error-replay-20261206-v1.json)。实际换帧要求完整像素唯一匹配；原上传输入保持。 |
 | E10 | [预检停止对账](../.tmp/ar-perf/ar-default-package-pairs-20261206-v1.stopped-audit-v1.json)、[停更诊断](../.tmp/ar-perf/ar-stall-diagnostic-20261206-v1.fixed-worker.audit-v1.json)。旧停更、诊断消费与释放记录。 |
 | E11 | [两场长跑完整复算](../.tmp/ar-perf/ar-gpu-soak-20261206-v1.audit-v3.json)、[runner失败终态](../.tmp/ar-perf/ar-gpu-soak-20261206-v1.runner-failed.json)、[12窗及六组时延复算](../.tmp/ar-perf/ar-gpu-pairs-20261206-v3.audit-v1.json)。逐帧、逐分钟、全部资源和消费；长跑`allLongGatesPassed=false`，8次资源取消保留为失败门。读取器支持`--verify`。 |
-| E12 | [新两场长跑完整复算](../.tmp/ar-perf/ar-fresh-soak-20261206-v1.audit-v2.json)、[长跑正常终态](../.tmp/ar-perf/ar-fresh-soak-20261206-v1.runner-completed.json)、[新12窗及六组时延完整复算](../.tmp/ar-perf/ar-fresh-pairs-20261206-v1.audit-v2.json)、[新长跑计划](../.tmp/ar-perf/ar-fresh-soak-20261206-v1.plan.json)、[视频缓冲控制](../.tmp/ar-perf/ar-video-buffer-control-20261206-v1.audit.json)、[离屏诊断计划](../.tmp/ar-perf/ar-fresh-offscreen-20261207-v1.plan.json)。新短窗与长跑源帧唯一、实际分支／时钟／几何／消费及释放完整复算，run／verify均exit0；旧失败保留。 |
+| E12 | [最新12窗及六组严格时延完整复算](../.tmp/ar-perf/ar-release-pairs-20261207-v1.audit-v1.json)、[本轮终态](../.tmp/ar-perf/ar-release-pairs-20261207-v1.closure.json)、[本轮及旧文快照](archive/whitepaper-experiment-history.md#ar-release-pairs-20261207)、[拖动／缩放](../.tmp/ar-perf/ar-fit-zoom-20261207-v2.audit.json)、[纹理与回调持有链](../.tmp/ar-perf/ar-results-release-20261207-v1.audit.json)、[前序配对／长跑及20帧](archive/whitepaper-experiment-history.md#ar-20fps-20261207)。新旧失败、原分母及预算均保留，读取器支持--verify。 |
 
 ## 下一步计划
 
-主动作：完成已启动的离屏诊断：同冻结新帧准入构建先可见10秒，再实际移出视口2秒、恢复新帧并关闭，核离屏SDK／绘制／CPU材质／帧对象创建数及释放。复用两场已通过长跑，保持原源字节和全部质量要求。
+主动作：在本轮短窗通过的最新同源组合构建上，完成固定纹理／扩容各10分钟连续验收，预编译关闭、详细追踪关闭；按唯一源帧第五指完成时刻计数，十个完整分钟分别检查≥27次/秒、间隔p95≤50ms，同时保持源像素、几何／绑定、150ms及释放门，测量窗外观察GC后堆变化。新增识别另立预算，保护并行手势／模型修改。
 
-- 发现无效捕获：在捕获前增加可见性准入，保持新帧、旧结果拒绝及5秒停帧保护，定向测试和新隔离构建后做同条件复验。
-- 全部通过：继续启动压力、纹理／校准切换、材质故障和其余生命周期；按实际结果调整优先级。
+- 两场通过：汇总默认切换前缺口，继续处理实际性能或稳定性问题。
+- 出现回退、漏帧或持续业务持有：按帧事件定位并修复，再复验受影响范围；保留原失败与消费。物理镜头、真人和手机按用户安排后补。

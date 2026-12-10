@@ -20,6 +20,8 @@ export interface ArSegMask {
   scaleY: number;
   sourceWidth: number;
   sourceHeight: number;
+  /** Binary decision boundary paired with the optional probabilities. */
+  probabilityThreshold?: number;
 }
 
 export interface ArSegMaskMapping {
@@ -61,7 +63,8 @@ export function isArSegFrameIdentityValid(frame: ArSegFrameIdentity): boolean {
 
 /** Preserve decoded pixels; undo the precise prototype-content crop and letterbox. */
 export function createArSegMask(
-  mask: { width: number; height: number; data: Uint8Array } | undefined,
+  mask: { width: number; height: number; data: Uint8Array;
+    probabilities?: Float32Array; probabilityThreshold?: number } | undefined,
   mapping: ArSegMaskMapping,
 ): ArSegMask | undefined {
   if (!mask || !Object.values(mapping).every(Number.isFinite) ||
@@ -82,7 +85,7 @@ export function createArSegMask(
   if (mask.width !== maxX - minX || mask.height !== maxY - minY) return undefined;
   const scaleX = mapping.inputSize / mapping.prototypeWidth * mapping.originalWidth / mapping.resizedWidth;
   const scaleY = mapping.inputSize / mapping.prototypeHeight * mapping.originalHeight / mapping.resizedHeight;
-  return {
+  const mapped: ArSegMask = {
     width: mask.width,
     height: mask.height,
     data: mask.data,
@@ -94,6 +97,9 @@ export function createArSegMask(
     sourceWidth: mapping.originalWidth,
     sourceHeight: mapping.originalHeight,
   };
+  if (mask.probabilities instanceof Float32Array && mask.probabilities.length === mask.data.length &&
+      mask.probabilityThreshold !== undefined) mapped.probabilityThreshold = mask.probabilityThreshold;
+  return mapped;
 }
 
 export function hasUsableArSegMask(
@@ -111,9 +117,14 @@ export function hasUsableArSegMask(
       mask.scaleX <= 0 || mask.scaleY <= 0) return false;
   for (let index = 0; index < mask.data.length; index += 1) {
     if (!mask.data[index]) continue;
-    const x = mask.originX + (index % mask.width + 0.5) * mask.scaleX;
-    const y = mask.originY + (Math.floor(index / mask.width) + 0.5) * mask.scaleY;
-    if (x >= 0 && x < mask.sourceWidth && y >= 0 && y < mask.sourceHeight) return true;
+    const column = index % mask.width;
+    const row = Math.floor(index / mask.width);
+    // Match the source-clipped rectangles used for rendering. A border cell can
+    // have visible area even when its center lies in the letterbox padding.
+    if (Math.max(0, mask.originX + column * mask.scaleX) <
+        Math.min(mask.sourceWidth, mask.originX + (column + 1) * mask.scaleX) &&
+        Math.max(0, mask.originY + row * mask.scaleY) <
+        Math.min(mask.sourceHeight, mask.originY + (row + 1) * mask.scaleY)) return true;
   }
   return false;
 }

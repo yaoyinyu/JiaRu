@@ -1,4 +1,4 @@
-import type { ArSegFingerTarget } from "./ar-seg-keyframe.ts";
+import { getArSegForeshortenedProjection, type ArSegFingerTarget } from "./ar-seg-keyframe.ts";
 import { hasUsableArSegMask, type ArSegMask } from "./ar-seg-mask.ts";
 
 /** Canvas transform: x' = a*x + c*y + e; y' = b*x + d*y + f. */
@@ -66,13 +66,29 @@ export function getArSegMaskProjection(
   const sourceTipY = sourceTarget.tip.y * options.sourceHeight;
   const currentTipX = currentTarget.tip.x * options.sourceWidth;
   const currentTipY = currentTarget.tip.y * options.sourceHeight;
-  const sourceDx = (sourceTarget.tip.x - sourceTarget.base.x) * options.sourceWidth;
-  const sourceDy = (sourceTarget.tip.y - sourceTarget.base.y) * options.sourceHeight;
-  const currentDx = (currentTarget.tip.x - currentTarget.base.x) * options.sourceWidth;
-  const currentDy = (currentTarget.tip.y - currentTarget.base.y) * options.sourceHeight;
-  const sourceLength = Math.hypot(sourceDx, sourceDy);
-  const currentLength = Math.hypot(currentDx, currentDy);
-  if (sourceLength < 1 || currentLength < 1) return null;
+  let sourceDx = (sourceTarget.tip.x - sourceTarget.base.x) * options.sourceWidth;
+  let sourceDy = (sourceTarget.tip.y - sourceTarget.base.y) * options.sourceHeight;
+  let currentDx = (currentTarget.tip.x - currentTarget.base.x) * options.sourceWidth;
+  let currentDy = (currentTarget.tip.y - currentTarget.base.y) * options.sourceHeight;
+  let sourceLength = Math.hypot(sourceDx, sourceDy);
+  let currentLength = Math.hypot(currentDx, currentDy);
+  let sourceForeshortened = false;
+  let currentForeshortened = false;
+  const sourceMinimum = sourceTarget.foreshortened?.minimumLength ?? 4;
+  const currentMinimum = currentTarget.foreshortened?.minimumLength ?? 4;
+  if (sourceTarget.foreshortened && (!Number.isFinite(sourceMinimum) || sourceMinimum <= 0 || sourceLength < sourceMinimum)) {
+    const axis = getArSegForeshortenedProjection(sourceTarget.foreshortened, sourceLength, options.sourceWidth, options.sourceHeight);
+    if (!axis) return null;
+    sourceDx = axis.dx; sourceDy = axis.dy; sourceLength = axis.length;
+    sourceForeshortened = true;
+  }
+  if (currentTarget.foreshortened && (!Number.isFinite(currentMinimum) || currentMinimum <= 0 || currentLength < currentMinimum)) {
+    const axis = getArSegForeshortenedProjection(currentTarget.foreshortened, currentLength, options.sourceWidth, options.sourceHeight);
+    if (!axis) return null;
+    currentDx = axis.dx; currentDy = axis.dy; currentLength = axis.length;
+    currentForeshortened = true;
+  }
+  if ((sourceLength < 1 && !sourceForeshortened) || (currentLength < 1 && !currentForeshortened)) return null;
   const scale = currentLength / sourceLength;
   const a = (sourceDx * currentDx + sourceDy * currentDy) / (sourceLength * sourceLength);
   const b = (sourceDx * currentDy - sourceDy * currentDx) / (sourceLength * sourceLength);

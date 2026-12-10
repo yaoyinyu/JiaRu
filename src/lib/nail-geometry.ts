@@ -89,6 +89,34 @@ export function smoothNailGeometry(previous: NailGeometry, current: NailGeometry
   };
 }
 
+/** 远段保留真实三轴尺寸；投影过短时，仅借中段提供画面方向。 */
+export function resolveNailDistalProjection(
+  tip: NailLandmark,
+  dip: NailLandmark,
+  pip: NailLandmark | undefined,
+  width: number,
+  height: number,
+  zScale: number,
+): { vx: number; vy: number; distalDepth: number; distalLength: number; distal3d: number;
+  directionX: number; directionY: number; directionLength: number } | null {
+  const vx = (tip.x - dip.x) * width;
+  const vy = (tip.y - dip.y) * height;
+  const distalLength = Math.hypot(vx, vy);
+  const distalDepth = ((tip.z ?? 0) - (dip.z ?? 0)) * zScale;
+  const distal3d = Math.hypot(vx, vy, distalDepth);
+  if (distal3d < 4) return null;
+  let directionX = vx;
+  let directionY = vy;
+  let directionLength = distalLength;
+  if (directionLength < 4 && pip) {
+    directionX = (dip.x - pip.x) * width;
+    directionY = (dip.y - pip.y) * height;
+    directionLength = Math.hypot(directionX, directionY);
+  }
+  if (directionLength < 4) return null;
+  return { vx, vy, distalDepth, distalLength, distal3d, directionX, directionY, directionLength };
+}
+
 /** 计算目标像素坐标系中的指甲几何。指甲路径的局部 -Y 方向指向指尖。 */
 export function computeNailGeometry(
   landmarks: readonly NailLandmark[],
@@ -106,20 +134,13 @@ export function computeNailGeometry(
   const tx = tip.x * width;
   const ty = tip.y * height;
   const zScale = options.zScale ?? width;
-  let vx = (tip.x - dip.x) * width;
-  let vy = (tip.y - dip.y) * height;
-  let distalLength = Math.hypot(vx, vy);
-
-  if (distalLength < 4 && pip) {
-    vx = (dip.x - pip.x) * width;
-    vy = (dip.y - pip.y) * height;
-    distalLength = Math.hypot(vx, vy);
-  }
-  if (distalLength < 4) return null;
+  const projection = resolveNailDistalProjection(tip, dip, pip, width, height, zScale);
+  if (!projection) return null;
+  const { vx, vy, distalDepth, distalLength, distal3d, directionX, directionY, directionLength } = projection;
 
   // 轻量融合中段方向，减少 TIP 单点抖动；弯折过大时仍以远端方向为准。
-  let ux = vx / distalLength;
-  let uy = vy / distalLength;
+  let ux = directionX / directionLength;
+  let uy = directionY / directionLength;
   if (pip) {
     const middleX = (dip.x - pip.x) * width;
     const middleY = (dip.y - pip.y) * height;
@@ -137,8 +158,6 @@ export function computeNailGeometry(
     }
   }
 
-  const distalDepth = ((tip.z ?? 0) - (dip.z ?? 0)) * zScale;
-  const distal3d = Math.hypot(vx, vy, distalDepth);
   let stableDistal3d = distal3d;
   if (pip) {
     const middleX = (dip.x - pip.x) * width;

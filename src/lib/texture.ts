@@ -86,7 +86,8 @@ export function disposeTexture(bitmap: ImageBitmap | null | undefined): void {
 export function disposeAllTextures(
   textures: (ImageBitmap | null | undefined)[]
 ): void {
-  for (const texture of textures) {
+  // 多指共享同一位图时，资源所有者只释放一次。
+  for (const texture of new Set(textures)) {
     disposeTexture(texture);
   }
 }

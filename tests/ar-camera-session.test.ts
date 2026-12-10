@@ -123,3 +123,72 @@ test("an already closed session also observes a rejected initialization task", a
   session.close();
   await assert.rejects(session.waitForTask(Promise.reject(new Error("late task")), 1000, "timeout"), { name: "AbortError" });
 });
+
+class TestCameraTrack extends EventTarget {
+  kind = "video";
+  readyState = "live";
+  stops = 0;
+  stop() { this.stops++; this.readyState = "ended"; }
+  end() { this.readyState = "ended"; this.dispatchEvent(new Event("ended")); }
+}
+
+function cameraStream(track: TestCameraTrack): MediaStream {
+  return { getTracks: () => [track] } as unknown as MediaStream;
+}
+
+test("native track ending cancels initialization and releases all owned work once", async () => {
+  const video = new TestVideo(), track = new TestCameraTrack();
+  const session = createArCameraSession(video as unknown as HTMLVideoElement);
+  let released = 0, ended = 0;
+  session.attachStream(cameraStream(track), () => { ended++; });
+  session.own(() => { released++; });
+  const waiting = session.waitForVideo("loadedmetadata", 1, 10_000);
+  track.end();
+  track.end();
+  session.close();
+  await assert.rejects(waiting, { name: "AbortError" });
+  assert.equal(session.signal.aborted, true);
+  assert.equal(video.srcObject, null);
+  assert.equal(released, 1);
+  assert.equal(ended, 1);
+  assert.equal(track.stops, 1);
+});
+
+test("an old track ending releases its session without resetting the new camera", () => {
+  const video = new TestVideo(), oldTrack = new TestCameraTrack(), newTrack = new TestCameraTrack();
+  const previous = createArCameraSession(video as unknown as HTMLVideoElement);
+  const current = createArCameraSession(video as unknown as HTMLVideoElement);
+  let oldEnded = 0, newEnded = 0;
+  previous.attachStream(cameraStream(oldTrack), () => { oldEnded++; });
+  const stream = cameraStream(newTrack);
+  current.attachStream(stream, () => { newEnded++; });
+  oldTrack.end();
+  assert.equal(previous.signal.aborted, true);
+  assert.equal(current.signal.aborted, false);
+  assert.equal(video.srcObject, stream);
+  assert.equal(oldEnded, 0);
+  assert.equal(newEnded, 0);
+  current.close();
+});
+
+test("an already ended camera aborts attachment and skips further initialization", () => {
+  const video = new TestVideo(), track = new TestCameraTrack();
+  const session = createArCameraSession(video as unknown as HTMLVideoElement);
+  let ended = 0;
+  track.end();
+  assert.throws(() => session.attachStream(cameraStream(track), () => { ended++; }), { name: "AbortError" });
+  assert.equal(session.signal.aborted, true);
+  assert.equal(video.srcObject, null);
+  assert.equal(ended, 1);
+});
+
+test("explicit shutdown removes the ended listener before a later camera event", () => {
+  const session = createArCameraSession(new TestVideo() as unknown as HTMLVideoElement);
+  const track = new TestCameraTrack();
+  let ended = 0;
+  session.attachStream(cameraStream(track), () => { ended++; });
+  session.close();
+  track.end();
+  assert.equal(ended, 0);
+  assert.equal(track.stops, 1);
+});

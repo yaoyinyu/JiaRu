@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { bindMediaPipeHandsResults } from "../src/lib/mediapipe-hands-lifecycle.ts";
 import { createArHandIdentityTracker } from "../src/lib/ar-hand-identity.ts";
 import {
   arHandFingerKey,
@@ -15,6 +16,7 @@ import {
 import {
   assignArSegInstancesToFingers,
   buildArSegFingerTargets,
+  buildArSegForeshortenedHint,
   getArSegEvidenceRejectionReason,
   isArSegEvidenceCurrent,
   type ArSegFrameIdentity,
@@ -24,7 +26,11 @@ import { getArSegProjectionConflicts } from "../src/lib/ar-seg-projection-confli
 import { paintArSegColor } from "../src/lib/ar-seg-color.ts";
 import { fitArNailSurface } from "../src/lib/ar-nail-surface.ts";
 import { calculateCoverVideoLayout } from "../src/lib/ar-video-layout.ts";
-import { computeFingerNailOrientation, type FingerNailOrientation } from "../src/lib/ar-nail-orientation.ts";
+import { computeFingerNailOrientation, computeThumbNailOrientation, fingerJointPoints, type FingerNailOrientation } from "../src/lib/ar-nail-orientation.ts";
+import { computeHandDorsumNormal } from "../src/lib/ar-nail-orientation.ts";
+import { prepareArFingerPoseFrame, isArFingerPoseFrameCurrent, isArFingerPoseBackFacing, type ArFingerPoseFrame } from "../src/lib/ar-finger-pose.ts";
+import { advanceArAnonymousNails } from "../src/lib/ar-anonymous-nails.ts";
+import { canRedrawArSegEvidence } from "../src/lib/ar-seg-redraw.ts";
 import {
   createRoiRequestSnapshot, expandRoi, isRoiRequestCurrent, remapLandmarks, roiSanity,
   type RoiRequestSnapshot,
@@ -267,8 +273,8 @@ test("actual visibility rejects a back-facing straight palm even with a false-po
 
 test("actual visibility keeps a palm-curled camera-facing nail with current pixel evidence", () => {
   const curled = {
-    mcp: { x: 0.5, y: 0.55, z: -0.0866 }, pip: { x: 0.5, y: 0.5, z: 0 },
-    dip: { x: 0.5, y: 0.4, z: 0 }, tip: { x: 0.5, y: 0.35, z: -0.0866 },
+    mcp: { x: 0.5, y: 0.6, z: 0 }, pip: { x: 0.5, y: 0.5, z: 0 },
+    dip: { x: 0.5, y: 0.4, z: 0 }, tip: { x: 0.5, y: 0.45, z: -0.0866 },
   };
   const orientation = computeFingerNailOrientation(curled, { x: 0, y: 0, z: 1 }, 1);
   assert.ok(orientation?.facingCamera);
@@ -287,6 +293,22 @@ test("actual visibility retains pixel support for edge-on or unavailable nail no
   assert.equal(currentFingerVisibility(false, false)([], 2, openFinger, null, false, false), true);
 });
 
+test("拇指屈曲候选保留掌面假阳性和缺少当前像素的拒贴", () => {
+  const visible = currentFingerVisibility(true, true);
+  const straight = computeThumbNailOrientation(openFinger, { x: 0, y: 0, z: 1 }, 1);
+  assert.ok(straight && !straight.facingCamera && !straight.edgeOn);
+  assert.equal(visible([], 0, openFinger, straight, true, true), false);
+  const bent = {
+    mcp: { x: 0, y: 0, z: 0 }, pip: { x: 0, y: -.1, z: 0 },
+    dip: { x: 0, y: -.1 - .1 * Math.cos(.4), z: .1 * Math.sin(.4) },
+    tip: { x: 0, y: -.1 - .1 * Math.cos(.4) - .1 * Math.cos(.8), z: .1 * (Math.sin(.4) + Math.sin(.8)) },
+  };
+  const orientation = computeThumbNailOrientation(bent, { x: 0, y: 0, z: 1 }, 1);
+  assert.ok(orientation?.facingCamera);
+  assert.equal(visible([], 0, bent, orientation, false, true), false);
+  assert.equal(visible([], 0, bent, orientation, true, true), true);
+});
+
 /** Execute the current ArView paintNails body with deterministic rendering dependencies. */
 function currentPainter(throwAt?: "fill" | "material", segmented = true, materialMode?: "worker" | "cpu", orientation?: FingerNailOrientation) {
   const { source, node } = arViewNode(node => ts.isFunctionDeclaration(node) && node.name?.text === "paintNails");
@@ -298,6 +320,7 @@ function currentPainter(throwAt?: "fill" | "material", segmented = true, materia
   const clock = { now: 1000, buildMs: 0, drawMs: 0 };
   const fillPaths: unknown[] = [];
   const context = {
+    clearRect() {},
     save() { stack.push({ clipped }); },
     restore() { const previous = stack.pop(); assert.ok(previous); clipped = previous.clipped; },
     getTransform: () => ({}), transform() {}, setTransform() {},
@@ -347,7 +370,7 @@ function currentPainter(throwAt?: "fill" | "material", segmented = true, materia
     NAIL_LAYER_SIZE_TOLERANCE: 0.15, NAIL_LAYER_LIGHT_TOLERANCE: 0.12,
     NAIL_LAYER_FALLBACK_REBUILD_MS: 2000, NAIL_LAYER_MIN_REBUILD_MS: 100,
     performance: { now: () => clock.now }, WORKER_OVERLAY_MAX_AGE_MS: 150, window: { devicePixelRatio: 1 },
-    TIPS: [4, 8, 12, 16, 20], DIPS: [3, 7, 11, 15, 19], PIPS: [2, 6, 10, 14, 18],
+    TIPS: [4, 8, 12, 16, 20], DIPS: [3, 7, 11, 15, 19], PIPS: [2, 6, 10, 14, 18], NAIL_MCPS: [1, 5, 9, 13, 17],
     GESTURE_PRIOR_ENABLED: !!orientation, SEG_FUSION_ENABLED: false,
     computeFingerNailOrientation: () => orientation, fingerJointPoints: () => ({}), CURL_GEOMETRY_THRESHOLD: 0.35,
     VISIBILITY_EMA_ALPHA: orientation ? 0.3 : 1, VISIBILITY_SMOOTH_THRESHOLD: 0.5,
@@ -371,12 +394,13 @@ function currentPainter(throwAt?: "fill" | "material", segmented = true, materia
   };
   executeSource(`${node.getText(source)}\nglobalThis.paint = paintNails;`, globals);
   return {
-    state, layer, callbacks, clock, globals,
-    run(clipsOverride?: ReadonlyMap<number, unknown>, sequence = 1, observedAt?: number) {
-      return globals.paint(context, state, hand(0.5).landmarks, Array(5).fill("red"), textures,
-        materialMode ? "texture" : "color", 1000, 500, null, 1000, orientation ? { x: 0, y: 0, z: 1 } : null, state.visibility, !!materialMode, undefined, sequence, false,
+    state, layer, callbacks, clock, globals, context,
+    run(clipsOverride?: ReadonlyMap<number, unknown>, sequence = 1, observedAt?: number,
+      landmarks = hand(0.5).landmarks, translation?: { x: number; y: number }, preparedPose?: ArFingerPoseFrame) {
+      return globals.paint(context, state, landmarks, Array(5).fill("red"), textures,
+        materialMode ? "texture" : "color", 1000, 500, null, 1000, orientation ? { x: 0, y: 0, z: 1 } : null, state.visibility, !!materialMode, translation, sequence, false,
         clipsOverride ?? (segmented ? new Map([[0, { path: {}, transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } }]]) : undefined), segmented,
-        observedAt === undefined ? undefined : { observedAt });
+        observedAt === undefined ? undefined : { observedAt, mediaTime: preparedPose?.identity.mediaTime }, preparedPose);
     },
     get cpuJob() { return deferred?.jobs.get(arHandFingerKey(state.bindingId, 0)); },
     get cpuBuilds() { return cpuBuilds; },
@@ -387,6 +411,388 @@ function currentPainter(throwAt?: "fill" | "material", segmented = true, materia
     fillPaths,
   };
 }
+
+function sharedPosePipeline(landmarks: ReturnType<typeof hand>["landmarks"], thumbFlexion = false, physicalDistalWidth = false) {
+  const painter = currentPainter();
+  painter.globals.SEG_FUSION_ENABLED = true;
+  const currentFrame = frame();
+  const identities = { assignments: [{ detectionIndex: 0, bindingId: painter.state.bindingId, ambiguous: false }] };
+  const preparedHands = new Map<number, { state: typeof painter.state; pose: ArFingerPoseFrame }>();
+  const preparation = arViewNode(node => ts.isFunctionDeclaration(node) && node.name?.text === "prepareTrackedHand");
+  const targets = arViewNode(node => ts.isVariableDeclaration(node) && node.name.getText() === "segTargets");
+  const completion = arViewNode(node => ts.isFunctionDeclaration(node) && node.name?.text === "completeCapturedSeg");
+  const projection = arViewNode(node => ts.isFunctionDeclaration(node) && node.name?.text === "currentSegClips");
+  type Evidence = { response: ArSegKeyframeResponse; targets: ReturnType<typeof buildArSegFingerTargets>;
+    assignments: ReturnType<typeof assignArSegInstancesToFingers>; paths: Map<number, object>;
+    runs: Map<number, ReturnType<typeof getArSegMaskRunRectangles>> };
+  const response: ArSegKeyframeResponse = { ...currentFrame, id: "shared-pose", elapsedMs: 20,
+    available: true, warnings: [], instances: [instance(.5, .5)] };
+  const pending = { response: response as ArSegKeyframeResponse | undefined, identity: currentFrame,
+    targets: undefined as Evidence["targets"] | undefined, timer: undefined };
+  const clock = { now: 1020 };
+  const globals = {
+    prepare: undefined as unknown as (index: number) => { state: typeof painter.state; pose: ArFingerPoseFrame },
+    targets: [] as Evidence["targets"], complete: undefined as unknown as () => void,
+    clips: undefined as unknown as (targets: Evidence["targets"], identity: ArSegFrameIdentity) => Map<string, Map<number, unknown>>,
+    res: { multiHandLandmarks: [landmarks], multiHandedness: [{ label: "Right" }] },
+    identities, preparedHands, cvs: { width: 1000, height: 500 }, canvas: { width: 1000, height: 500 },
+    tx2px: (x: number) => x * 1000, ty2py: (y: number) => y * 500, vw: 1000, scale: 1,
+    currentSegFrame: currentFrame, frame: { ...currentFrame, observedAt: currentFrame.capturedAt },
+    handStatesRef: { current: new Map([[painter.state.bindingId, painter.state]]) },
+    calibrationBindingRef: { current: painter.state.bindingId }, initialCalibrationBoundRef: { current: true },
+    SEG_FUSION_ENABLED: true, GESTURE_PRIOR_ENABLED: false, SEG_CONTOUR_ENABLED: false, THUMB_FLEXION_ENABLED: thumbFlexion,
+    SEG_PHYSICAL_WIDTH_ENABLED: physicalDistalWidth,
+    repaint: false, EMA_ALPHA_PALM: .5, splitPalmMotion: false,
+    ema: (previous: number, value: number, alpha: number) => Number.isNaN(previous) ? value : previous + alpha * (value - previous),
+    shouldRenderNails: () => ({ orientation: "palm", render: false }), updateStableOrientation: () => "palm",
+    computeHandDorsumNormal, prepareArFingerPoseFrame, isArFingerPoseFrameCurrent, isArFingerPoseBackFacing,
+    buildArSegFingerTargets, buildArSegForeshortenedHint, getArSegEvidenceRejectionReason, assignArSegInstancesToFingers,
+    getArSegMaskRunRectangles, getArSegMaskProjection, getArSegProjectionConflicts, isArSegEvidenceCurrent, calculateCoverVideoLayout,
+    pendingSeg: pending as typeof pending | undefined, segEvidence: undefined as Evidence | undefined,
+    segInstancesRef: { current: [] }, lastSegAcceptedSequence: -1, traceFrame: false,
+    performance: { now: () => clock.now }, clearTimeout() {}, WORKER_OVERLAY_MAX_AGE_MS: 150,
+    clearSegRequest() { globals.pendingSeg = undefined; },
+    createArHandRenderState,
+    Path2D: class { rect() {} }, anonymousNailTrack: undefined, advanceArAnonymousNails,
+  };
+  executeSource(`${preparation.node.getText(preparation.source)}\nglobalThis.prepare = prepareTrackedHand;
+    ${completion.node.getText(completion.source)}\nglobalThis.complete = completeCapturedSeg;
+    ${projection.node.getText(projection.source)}\nglobalThis.clips = currentSegClips;`, globals);
+  const prepared = globals.prepare(0);
+  preparedHands.set(0, prepared);
+  executeSource(`${targets.node.getText(targets.source)};\nglobalThis.targets = segTargets;`, globals);
+  return { painter, globals, pending, prepared, response, clock, currentFrame };
+}
+
+test("三维甲宽候选在实际源帧目标中传递原始深度，重绘不续期", () => {
+  const points = hand(.5).landmarks;
+  points[4] = { ...points[4], z: -.05 };
+  points[3] = { ...points[3], z: .01 };
+  const baseline = sharedPosePipeline(points);
+  const candidate = sharedPosePipeline(points, false, true);
+  assert.ok(baseline.globals.targets.every(target => target.distalDepth === undefined));
+  assert.equal(candidate.globals.targets[0].distalDepth, points[4].z - points[3].z);
+  for (let finger = 0; finger < 5; finger++) {
+    const { distalDepth: _depth, ...target } = candidate.globals.targets[finger];
+    assert.deepEqual(JSON.parse(JSON.stringify(target)), JSON.parse(JSON.stringify(baseline.globals.targets[finger])));
+  }
+  candidate.pending.targets = candidate.globals.targets;
+  candidate.globals.complete();
+  assert.equal(candidate.response.capturedAt, 1000);
+  candidate.clock.now = 1151;
+  assert.equal(candidate.globals.clips(candidate.globals.targets,
+    frame({ sequence: 2, mediaTime: 1.02, capturedAt: 1020 })).size, 0);
+});
+
+function crossingFingers() {
+  const landmarks = hand(.5).landmarks;
+  for (const [index, y] of [[1, .98], [2, .82], [3, .66], [4, .5]]) landmarks[index] = { x: .5, y, z: 0 };
+  for (const [index, y] of [[5, .34], [6, .5], [7, .66], [8, .5]]) landmarks[index] = { x: .52, y, z: index === 8 ? -.05 : 0 };
+  return landmarks;
+}
+
+function foreshortenedFinger() {
+  const points = Array.from({ length: 21 }, () => ({ x: .5, y: .8, z: 0 }));
+  for (const [index, x, y, z] of [[0, .6, .85, 0], [5, .5, .65, 0], [6, .5, .58, 0],
+    [7, .5, .501, 0], [8, .5, .5, -.04], [9, .65, .65, 0], [17, .9, .7, 0]]) {
+    points[index] = { x, y, z };
+  }
+  return points;
+}
+
+test("short projected distal bone retains same-source mask ownership through actual drawing", () => {
+  const points = foreshortenedFinger();
+  const h = sharedPosePipeline(points);
+  const target = h.globals.targets[1];
+  assert.equal(target.backFacing, false);
+  assert.ok(target.foreshortened);
+  assert.ok(Math.abs(target.foreshortened.distalLength - Math.hypot(.5, 40)) < 1e-10);
+  h.response.instances[0] = { ...instance(.5, .5), mask: {
+    width: 22, height: 8, data: new Uint8Array(176).fill(1), originX: 489, originY: 246,
+    scaleX: 1, scaleY: 1, sourceWidth: 1000, sourceHeight: 500,
+  } };
+  assert.equal(assignArSegInstancesToFingers(h.globals.targets.map(item => ({ ...item, foreshortened: undefined })),
+    h.response.instances, h.response).length, 0);
+  h.pending.targets = h.globals.targets;
+  h.globals.complete();
+  assert.deepEqual(Array.from(h.globals.segEvidence!.assignments, item => item.fingerId), [1]);
+  const clips = h.globals.clips(h.globals.targets, h.currentFrame);
+  assert.equal(clips.get(h.painter.state.bindingId)?.size, 1);
+  assert.deepEqual(Array.from(h.painter.run(clips.get(h.painter.state.bindingId), 1, 1000, points,
+    undefined, h.prepared.pose)), [false, true, false, false, false]);
+  assert.equal(h.painter.fillPaths.length, 1);
+  h.clock.now = 1151;
+  assert.equal(h.globals.clips(h.globals.targets, frame({ sequence: 2, mediaTime: 1.02, capturedAt: 1020 })).size, 0);
+  assert.equal(h.response.capturedAt, 1000);
+});
+
+test("short-axis hints use source pixels under cover scaling and reject another pose frame", () => {
+  const h = sharedPosePipeline(foreshortenedFinger());
+  const original = h.globals.targets[1].foreshortened!;
+  const targets = arViewNode(node => ts.isVariableDeclaration(node) && node.name.getText() === "segTargets");
+  h.globals.cvs.width = 500;
+  h.globals.cvs.height = 250;
+  h.globals.scale = .5;
+  executeSource(`${targets.node.getText(targets.source)};\nglobalThis.targets = segTargets;`, h.globals);
+  assert.deepEqual(h.globals.targets[1].foreshortened!.direction, original.direction);
+  assert.equal(h.globals.targets[1].foreshortened!.distalLength, original.distalLength);
+  assert.equal(h.globals.targets[1].foreshortened!.minimumLength, 8);
+  const joints = h.prepared.pose.fingers[1]!.joints;
+  joints.tip.y = joints.dip.y - .012; // 6 source pixels, 3 canvas pixels at 0.5 cover.
+  executeSource(`${targets.node.getText(targets.source)};\nglobalThis.targets = segTargets;`, h.globals);
+  assert.ok(h.globals.targets[1].foreshortened);
+  h.globals.cvs.width = 2000;
+  h.globals.cvs.height = 1000;
+  h.globals.scale = 2;
+  joints.tip.y = joints.dip.y - .006; // 3 source pixels, 6 canvas pixels at 2x cover.
+  executeSource(`${targets.node.getText(targets.source)};\nglobalThis.targets = segTargets;`, h.globals);
+  assert.equal(h.globals.targets[1].foreshortened, undefined);
+  h.prepared.pose.identity = { ...h.prepared.pose.identity, sequence: 99 };
+  executeSource(`${targets.node.getText(targets.source)};\nglobalThis.targets = segTargets;`, h.globals);
+  assert.ok(h.globals.targets.every(target => target.foreshortened === undefined));
+});
+
+test("actual preparation, assignment, projection and painter share the same facing pose", () => {
+  const h = sharedPosePipeline(crossingFingers());
+  assert.equal(h.globals.targets.length, 5);
+  assert.equal(h.globals.targets[0].backFacing, true);
+  assert.equal(h.globals.targets[1].backFacing, false);
+  assert.equal(h.prepared.pose.fingers[1]!.orientation!.facingCamera, true);
+  const legacy = assignArSegInstancesToFingers(h.globals.targets.map(target => ({ ...target, backFacing: undefined })), h.response.instances, h.response);
+  assert.deepEqual(legacy.map(item => item.fingerId), [0]);
+  h.globals.complete();
+  assert.equal(h.globals.pendingSeg, h.pending, "early response waits for source-bound poses");
+  h.pending.targets = h.globals.targets;
+  h.globals.complete();
+  assert.deepEqual(Array.from(h.globals.segEvidence!.assignments, item => item.fingerId), [1]);
+  assert.equal(h.globals.anonymousNailTrack, undefined);
+  const clips = h.globals.clips(h.globals.targets, h.currentFrame);
+  const smoothingBefore = JSON.stringify(h.painter.state.smooth);
+  assert.deepEqual(Array.from(h.painter.run(clips.get(h.painter.state.bindingId), 1, 1000, crossingFingers(), undefined, h.prepared.pose)), [false, true, false, false, false]);
+  assert.equal(JSON.stringify(h.painter.state.smooth), smoothingBefore);
+  h.painter.run(clips.get(h.painter.state.bindingId), 1, 1000, crossingFingers(), undefined, h.prepared.pose);
+  assert.equal(JSON.stringify(h.painter.state.smooth), smoothingBefore);
+  h.clock.now = 1151;
+  assert.equal(h.globals.clips(h.globals.targets, frame({ sequence: 2, mediaTime: 1.02, capturedAt: 1020 })).size, 0);
+  assert.equal(h.response.capturedAt, 1000);
+});
+
+test("back-facing targets keep the source target denominator and never become anonymous paint", () => {
+  const points = hand(.5).landmarks;
+  for (let finger = 0; finger < 5; finger++) {
+    for (const [index, y] of [[finger * 4 + 1, .98], [finger * 4 + 2, .82], [finger * 4 + 3, .66], [finger * 4 + 4, .5]]) {
+      points[index] = { x: .5 + finger * .02, y, z: 0 };
+    }
+  }
+  const h = sharedPosePipeline(points);
+  assert.ok(h.globals.targets.every(target => target.backFacing));
+  assert.equal(h.globals.targets.length, 5);
+  h.pending.targets = h.globals.targets;
+  h.globals.complete();
+  assert.equal(h.globals.segEvidence!.assignments.length, 0);
+  assert.equal(h.globals.segEvidence!.paths.size, 0);
+  assert.equal(h.globals.anonymousNailTrack, undefined);
+});
+
+function fullResultsPipeline(landmarks: ReturnType<typeof hand>["landmarks"], fusion = true, thumbFlexion = false) {
+  const h = sharedPosePipeline(landmarks, thumbFlexion);
+  resetArHandRenderGeometry(h.painter.state);
+  const trackedFrame = { sequence: 1, mediaTime: 1, observedAt: 1000, width: 1000, height: 500 };
+  const currentCanvas = { width: 1000, height: 500, getContext: () => h.painter.context };
+  let identityUpdates = 0;
+  const visible: boolean[][] = [];
+  const fragment = arViewNode(node => ts.isFunctionDeclaration(node) && node.name?.text === "applyResults");
+  const globals = Object.assign(h.globals, {
+    apply: undefined as unknown as (res: typeof h.globals.res, frame: typeof trackedFrame, worker: boolean, repaint: boolean) => void,
+    latestTrackedResult: undefined as { preparedHands: Map<number, { pose: ArFingerPoseFrame }> } | undefined,
+    signal: { aborted: false }, hadFrameActivity: false, lastFrameActivity: 1000, AR_BACKGROUND_STALL_MS: 5000,
+    cref: { current: currentCanvas }, video: { getBoundingClientRect: () => ({ width: 1000, height: 500 }) },
+    trackingLayout: undefined as string | undefined, trackingEpoch: 1, lastAcceptedMediaTime: -Infinity,
+    lastSourceFrameAt: 1000, workerOverlayPainted: false, twoHandRef: { current: false },
+    identityTracker: { update() { identityUpdates++; return { ...h.globals.identities, retiredBindingIds: [] }; } },
+    retireHandBinding() { throw Error("unexpected retirement"); },
+    resetTrackingGeometry() { throw Error("unexpected reset"); },
+    teardownToInit() { throw Error("unexpected stall"); },
+    segFrameIdentity: () => ({ ...h.currentFrame }), dispatchCapturedSeg() {},
+    materialPipelineRef: { current: null }, deferredCpuMaterialRef: { current: null },
+    layerRebuildBudgetRef: { current: 1 }, cpuMaterialBuiltFramesRef: { current: new WeakSet() }, NAIL_LAYER_REBUILDS_PER_FRAME: 1,
+    emptyStreakRef: { current: 0 }, lastHandBboxRef: { current: null }, lastHandBboxAtRef: { current: 1000 },
+    bboxFromLandmarks: () => null, handCntUiRef: { current: 1 }, setHandCnt() {}, handFlipRef: { current: false },
+    handLabelUiRef: { current: null }, setHandLabel() {},
+    lightSampler: undefined, readEnvLightFrame: () => null,
+    colRef: { current: Array(5).fill("red") }, texRef: { current: undefined }, modeRef: { current: "color" },
+    preferLayerReadback: false, paintNails: h.painter.globals.paint,
+    updateFingerVisibility(value: boolean[]) { visible.push(Array.from(value)); },
+    overlayTimer: undefined, setTimeout() { return 1; }, expireOverlay() {}, canRedrawArSegEvidence,
+    SEG_FUSION_ENABLED: fusion,
+    shouldRenderNails: () => ({ orientation: fusion ? "palm" : "dorsum", render: !fusion }),
+    updateStableOrientation: () => fusion ? "palm" : "dorsum",
+  });
+  h.painter.globals.SEG_FUSION_ENABLED = fusion;
+  executeSource(`${fragment.node.getText(fragment.source)}\nglobalThis.apply = applyResults;`, globals);
+  return { ...h, globals, trackedFrame, visible, get identityUpdates() { return identityUpdates; } };
+}
+
+test("actual applyResults handles early and late masks using one frozen source pose", () => {
+  for (const early of [true, false]) {
+    const h = fullResultsPipeline(crossingFingers());
+    h.globals.handStatesRef.current.clear();
+    h.globals.calibrationBindingRef.current = "paint-binding";
+    if (!early) h.pending.response = undefined;
+    h.globals.apply(h.globals.res, h.trackedFrame, true, false);
+    const prepared = h.globals.latestTrackedResult!.preparedHands;
+    const frozenPose = prepared.get(0)!.pose;
+    const liveState = h.globals.handStatesRef.current.get("paint-binding")!;
+    assert.ok(liveState.active, "first binding exists before a fast segmentation result is assigned");
+    const smoothing = JSON.stringify(liveState.smooth);
+    assert.equal(h.pending.targets!.length, 5);
+    assert.equal(h.pending.targets![0].backFacing, true);
+    if (!early) {
+      assert.ok(h.visible.at(-1)!.every(value => !value));
+      h.pending.response = h.response;
+      h.globals.complete();
+      h.globals.apply(h.globals.res, h.trackedFrame, true, true);
+    }
+    assert.deepEqual(h.visible.at(-1), [false, true, false, false, false]);
+    assert.equal(h.globals.latestTrackedResult!.preparedHands, prepared);
+    assert.equal(h.globals.latestTrackedResult!.preparedHands.get(0)!.pose, frozenPose);
+    assert.equal(JSON.stringify(liveState.smooth), smoothing);
+    assert.equal(h.identityUpdates, 1);
+    assert.equal(h.response.capturedAt, 1000);
+    h.clock.now = 1151;
+    h.globals.apply(h.globals.res, h.trackedFrame, true, true);
+    assert.equal(h.visible.length, early ? 1 : 2, "expired repaint does not produce a new visible result");
+  }
+});
+
+test("actual applyResults keeps the default flags-off path and its five-finger paint", () => {
+  for (const thumbFlexion of [false, true]) {
+    const h = fullResultsPipeline(hand(.5).landmarks, false, thumbFlexion);
+    h.globals.pendingSeg = undefined;
+    h.globals.apply(h.globals.res, h.trackedFrame, true, false);
+    assert.deepEqual(h.visible.at(-1), Array(5).fill(true));
+    assert.equal(h.globals.latestTrackedResult, undefined);
+    assert.equal(h.globals.segEvidence, undefined);
+    assert.equal(h.identityUpdates, 1);
+  }
+});
+
+test("actual applyResults shares the opt-in thumb pose with assignment and paint without renewing evidence", () => {
+  const points = hand(.5).landmarks;
+  let point = { x: .5, y: .65, z: 0 };
+  points[1] = point;
+  for (const [index, angle] of [0, -.4, -.8].entries()) {
+    point = { x: point.x, y: point.y - .08 * Math.cos(angle), z: point.z - .04 * Math.sin(angle) };
+    points[index + 2] = point;
+  }
+  for (const enabled of [false, true]) for (const early of [false, true]) {
+    const h = fullResultsPipeline(points, true, enabled);
+    h.painter.globals.computeFingerVisibility = currentFingerVisibility(true, true);
+    const target = h.globals.targets[0];
+    h.response.instances = [instance(target.tip.x, target.tip.y)];
+    if (!early) h.pending.response = undefined;
+    h.globals.apply(h.globals.res, h.trackedFrame, true, false);
+    const prepared = h.globals.latestTrackedResult!.preparedHands;
+    const pose = prepared.get(0)!.pose;
+    const frozenJoints = JSON.stringify(h.painter.state.smooth);
+    assert.equal(isArFingerPoseBackFacing(pose.fingers[0]), !enabled);
+    assert.equal(h.pending.targets![0].backFacing, !enabled);
+    if (!early) {
+      assert.equal(h.visible.at(-1)![0], false, "thumb geometry alone cannot paint without a current mask");
+      h.pending.response = h.response;
+      h.globals.complete();
+      h.globals.apply(h.globals.res, h.trackedFrame, true, true);
+    }
+    assert.equal(h.visible.at(-1)![0], enabled);
+    assert.equal(h.globals.segEvidence!.assignments.some(value => value.fingerId === 0), enabled);
+    assert.equal(h.globals.latestTrackedResult!.preparedHands.get(0)!.pose, pose);
+    assert.equal(JSON.stringify(h.painter.state.smooth), frozenJoints);
+    assert.equal(h.identityUpdates, 1);
+    assert.equal(h.response.capturedAt, 1000);
+    const visibleCount = h.visible.length;
+    h.clock.now = 1151;
+    h.globals.apply(h.globals.res, h.trackedFrame, true, true);
+    assert.equal(h.visible.length, visibleCount, "thumb option cannot extend the source evidence lifetime");
+  }
+});
+
+test("actual projection excludes a currently back-facing mask before testing cross-finger collisions", () => {
+  const fragment = arViewNode(node => ts.isFunctionDeclaration(node) && node.name?.text === "currentSegClips");
+  const sourceTargets = [
+    { bindingId: "a", fingerId: 0, tip: { x: .3, y: .3 }, base: { x: .3, y: .4 } },
+    { bindingId: "b", fingerId: 0, tip: { x: .32, y: .3 }, base: { x: .32, y: .4 } },
+  ];
+  const response: ArSegKeyframeResponse = { ...frame(), id: "collision", elapsedMs: 20, available: true, warnings: [],
+    instances: [instance(.3, .3), instance(.32, .3)] };
+  const assignments = assignArSegInstancesToFingers(sourceTargets, response.instances, response);
+  assert.equal(assignments.length, 2);
+  const globals = {
+    clips: undefined as unknown as (targets: (typeof sourceTargets[number] & { backFacing?: boolean })[], identity: ArSegFrameIdentity) => Map<string, Map<number, unknown>>,
+    segEvidence: { response, targets: sourceTargets, assignments, paths: new Map([[0, {}], [1, {}]]),
+      runs: new Map(response.instances.map((value, index) => [index, getArSegMaskRunRectangles(value.mask)])) },
+    segInstancesRef: { current: response.instances }, canvas: { width: 1000, height: 500 },
+    performance: { now: () => 1040 }, isArSegEvidenceCurrent, calculateCoverVideoLayout,
+    getArSegMaskProjection, getArSegProjectionConflicts, SEG_CONTOUR_ENABLED: false,
+  };
+  executeSource(`${fragment.node.getText(fragment.source)}\nglobalThis.clips = currentSegClips;`, globals);
+  const moved = sourceTargets.map(target => ({ ...target, tip: { x: .31, y: .3 }, base: { x: .31, y: .4 } }));
+  const current = frame({ sequence: 2, mediaTime: 1.033, capturedAt: 1033 });
+  assert.equal(globals.clips(moved, current).size, 0);
+  const visible = globals.clips(moved.map((target, index) => ({ ...target, backFacing: index === 0 })), current);
+  assert.equal(visible.has("a"), false);
+  assert.equal(visible.has("b"), true);
+  assert.equal(response.capturedAt, 1000);
+});
+
+test("actual painter preserves curled-nail orientation under translation and same-frame repaint", () => {
+  const normal = { x: 0, y: 0, z: 1 };
+  const facing = 0.26;
+  const dy = 0.1 * facing, dz = -0.05 * Math.sqrt(1 - facing * facing);
+  const landmarks = hand(0.5).landmarks.map(point => ({ ...point }));
+  landmarks[9] = { x: 0.5, y: 0.6, z: 0 };
+  landmarks[10] = { x: 0.5, y: 0.5, z: 0 };
+  landmarks[11] = { x: 0.5, y: 0.5 + dy, z: dz };
+  landmarks[12] = { x: 0.5, y: 0.5 + 2 * dy, z: 2 * dz };
+  const reference = computeFingerNailOrientation({
+    mcp: landmarks[9], pip: landmarks[10], dip: landmarks[11], tip: landmarks[12],
+  }, normal, { x: 1000, y: 500, z: 1000 });
+  assert.ok(reference);
+  const painter = currentPainter(undefined, false, undefined, reference);
+  const observed: (FingerNailOrientation | null)[] = [];
+  Object.assign(painter.globals, {
+    fingerJointPoints,
+    computeFingerNailOrientation: (...args: Parameters<typeof computeFingerNailOrientation>) => {
+      const value = computeFingerNailOrientation(...args);
+      observed.push(value);
+      return value;
+    },
+    ema: (previous: number, value: number, alpha = 0.66) =>
+      Number.isFinite(previous) ? previous * (1 - alpha) + value * alpha : value,
+  });
+  painter.run(undefined, 1, undefined, landmarks);
+  const first = observed[2];
+  assert.ok(first);
+  assert.equal(first.facingCamera, true);
+  for (const shift of [0.1, 0.2, 0.1, 0]) {
+    observed.length = 0;
+    const moved = landmarks.map(point => ({ ...point, x: point.x + shift }));
+    const sequence = (painter.state.smoothingSequence[2] ?? 0) + 1;
+    painter.run(undefined, sequence, undefined, moved);
+    const current = observed[2];
+    assert.ok(current);
+    assert.equal(current.facingCamera, true);
+    assert.ok(Math.abs(current.nailNormal.z - first.nailNormal.z) < 1e-12);
+    assert.ok(Math.abs(current.curl - first.curl) < 1e-12);
+    const before = JSON.stringify(painter.state.smooth);
+    painter.run(undefined, sequence, undefined, moved);
+    assert.equal(JSON.stringify(painter.state.smooth), before);
+  }
+  observed.length = 0;
+  painter.run(undefined, 6, undefined, landmarks.map(point => ({ ...point, x: point.x + 0.15 })), { x: 150, y: 0 });
+  assert.ok(observed[2]);
+  assert.ok(Math.abs(observed[2].nailNormal.z - first.nailNormal.z) < 1e-12);
+  assert.ok(Math.abs(observed[2].curl - first.curl) < 1e-12);
+});
 
 test("actual painter skips expired frames before changing geometry or building material", () => {
   const painter = currentPainter(undefined, false, "cpu");
@@ -813,6 +1219,7 @@ test("actual same-source layout reset preserves identity and calibration while c
   const globals = {
     trackingEpoch: 1, lastSourceFrameAt: 1000, lastHandBboxAtRef: { current: 1000 }, activeRoiRequest: {},
     clearSegRequest() {}, segWorkerRef: { current: { terminate() {} } },
+    pendingSeg: undefined, signal: { aborted: false },
     segEvidence: {}, currentSegFrame: {}, lastSegAcceptedSequence: 1, lastSegKeyframeAt: 1000,
     handStatesRef: { current: new Map([[state.bindingId, state]]) },
     resetArHandRenderGeometry, identityTracker: tracker,
@@ -835,6 +1242,38 @@ test("actual same-source layout reset preserves identity and calibration while c
   assert.equal(globals.trackingEpoch, 2);
   assert.equal(globals.cvs.width, 844);
   assert.equal(tracker.update({ mediaTime: 1.033, hands: [hand(0.5)] }).assignments[0].bindingId, original.bindingId);
+});
+
+test("geometry reset retains an idle segmentation worker but terminates in-flight work and closed sessions", () => {
+  const reset = arViewNode(node => ts.isFunctionDeclaration(node) && node.name?.text === "resetTrackingGeometry");
+  for (const sent of [undefined, false, true]) for (const aborted of [false, true]) {
+    let terminated = 0, closed = 0;
+    const worker = { terminate() { terminated++; } };
+    const globals = {
+      reset: undefined as unknown as () => void,
+      trackingEpoch: 2, lastSourceFrameAt: 1000, lastHandBboxAtRef: { current: 1000 }, activeRoiRequest: {},
+      pendingSeg: sent === undefined ? undefined : { sent, bitmap: { close() { closed++; } } },
+      clearSegRequest() { globals.pendingSeg?.bitmap.close(); globals.pendingSeg = undefined; },
+      signal: { aborted }, segWorkerRef: { current: worker as typeof worker | null },
+      segEvidence: {}, currentSegFrame: {}, lastSegAcceptedSequence: 1, lastSegKeyframeAt: 1000,
+      handStatesRef: { current: new Map() }, resetArHandRenderGeometry,
+      identityTracker: { reset() {} }, handRecoverySelector: { reset() {} }, retireHandBinding() {},
+      lastAcceptedMediaTime: 1, trackingLayout: "390:844:1000:500", segInstancesRef: { current: [{}] },
+      deferredCpuMaterialRef: { current: null }, materialPipelineRef: { current: null },
+      fitGuideRef: { current: {} }, fitDragRef: { current: {} }, latestTrackedResult: {},
+    };
+    executeSource(`${reset.node.getText(reset.source)}\nglobalThis.reset = resetTrackingGeometry;`, globals);
+    globals.reset();
+    assert.equal(terminated, sent || aborted ? 1 : 0);
+    assert.equal(globals.segWorkerRef.current, sent || aborted ? null : worker);
+    assert.equal(closed, sent === undefined ? 0 : 1);
+    assert.equal(globals.pendingSeg, undefined);
+    assert.equal(globals.trackingEpoch, 3);
+    assert.equal(globals.segEvidence, undefined);
+    assert.equal(globals.currentSegFrame, undefined);
+    assert.equal(globals.latestTrackedResult, undefined);
+    assert.equal(globals.segInstancesRef.current.length, 0);
+  }
 });
 
 /** Execute the current ROI request/callback branch without a camera, pixels or model. */
@@ -873,7 +1312,7 @@ function currentRoiFallback(captureMs: number, hold = false) {
     performance: { now: () => clock.now },
     segBootstrapBox() { throw new Error("unexpected segmentation bootstrap"); },
     video, expandRoi, window: { Hands: RoiHands }, roiTrackerRef: { current: null as RoiHands | null },
-    resolveMediaPipeHandsAsset: () => "synthetic-unused", session: { own() {} },
+    resolveMediaPipeHandsAsset: () => "synthetic-unused", session: { own() {} }, bindMediaPipeHandsResults,
     preview: { isCurrent: () => true }, activePreviewTicket: {},
     activeRoiRequest: null as RoiRequestSnapshot | null, trackingEpoch: 1,
     activeHandRecoveryCapture: null,
@@ -892,11 +1331,12 @@ function currentRoiFallback(captureMs: number, hold = false) {
 test("actual Hands listener contains a render failure and accepts the next source result", () => {
   const presenter = arViewNode(node => ts.isFunctionDeclaration(node) && node.name?.text === "presentLegacyResult");
   const registration = arViewNode(node => ts.isCallExpression(node) &&
-    ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "onResults" &&
-    node.expression.expression.getText() === "tracker");
+    ts.isIdentifier(node.expression) && node.expression.text === "bindMediaPipeHandsResults" &&
+    node.arguments[0]?.getText() === "tracker");
   let listener: (result: unknown) => void = () => { throw new Error("listener not registered"); };
   const counters = { applied: 0, errors: 0, expired: 0 };
   const globals = {
+    bindMediaPipeHandsResults,
     tracker: { onResults(callback: typeof listener) { listener = callback; } },
     legacyConfiguring: false, activeLegacyFrame: {}, activePreviewTicket: {},
     preview: { isCurrent: () => true }, legacyResultFailed: false, traceFrame: false, consecutiveErrors: 0,

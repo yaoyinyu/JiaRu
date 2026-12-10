@@ -15,6 +15,8 @@ export interface NailMask {
   coverageAlpha?: Uint8ClampedArray;
   /** Opt-in Stage-A contour samples at prototype pixel centers; binary geometry stays unchanged. */
   probabilities?: Float32Array;
+  /** Decision boundary used to derive `data` when continuous samples are included. */
+  probabilityThreshold?: number;
 }
 
 export type NailTextureModelBackend = "webgpu" | "wasm" | "fallback";

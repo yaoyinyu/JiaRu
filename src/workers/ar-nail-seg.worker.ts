@@ -7,12 +7,29 @@ import { getNailTextureModelRuntime } from "@/lib/nail-texture-recognition/model
 import { copyArSegFrameIdentity, isArSegFrameIdentityValid } from "@/lib/ar-seg-mask";
 import { isArSegSourceCropValid, mapArSegCropInstancesToSource } from "@/lib/ar-seg-crop";
 
+let inputCanvas: OffscreenCanvas | null = null;
+let inputContext: OffscreenCanvasRenderingContext2D | null = null;
+
 async function imageBitmapToImageData(imageBitmap: ImageBitmap): Promise<ImageData> {
-  const canvas = new OffscreenCanvas(imageBitmap.width, imageBitmap.height);
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("worker_2d_context_unavailable");
-  context.drawImage(imageBitmap, 0, 0);
-  return context.getImageData(0, 0, imageBitmap.width, imageBitmap.height);
+  try {
+    if (!inputCanvas || !inputContext ||
+        inputCanvas.width !== imageBitmap.width || inputCanvas.height !== imageBitmap.height) {
+      const canvas = new OffscreenCanvas(imageBitmap.width, imageBitmap.height);
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("worker_2d_context_unavailable");
+      inputCanvas = canvas;
+      inputContext = context;
+    }
+    // 透明输入必须覆盖上一帧，保持与每次新建的空画布相同的像素。
+    inputContext.clearRect(0, 0, imageBitmap.width, imageBitmap.height);
+    inputContext.drawImage(imageBitmap, 0, 0);
+    return inputContext.getImageData(0, 0, imageBitmap.width, imageBitmap.height);
+  } catch (error) {
+    // 读回失败或上下文异常后换新，避免污染后续有效帧。
+    inputCanvas = null;
+    inputContext = null;
+    throw error;
+  }
 }
 
 // 常驻粗分割 Worker：只跑 Stage A，与主跟踪 Hands 实例隔离，由调用方串行送帧。
@@ -24,7 +41,7 @@ self.onmessage = async (event: MessageEvent<ArSegWorkerRequest>) => {
     try {
       if (process.env.NEXT_PUBLIC_AR_SEG_THREADS === "1" && self.crossOriginIsolated) {
         const ort = await import("onnxruntime-web/wasm");
-        ort.env.wasm.numThreads = Math.min(4, Math.max(1, (self.navigator.hardwareConcurrency || 2) - 1));
+        ort.env.wasm.numThreads = Math.min(2, Math.max(1, (self.navigator.hardwareConcurrency || 2) - 1));
         available = (await getNailTextureModelRuntime()).available;
         threads = ort.env.wasm.numThreads;
       } else available = (await getNailTextureModelRuntime()).available;

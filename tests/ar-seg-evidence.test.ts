@@ -10,6 +10,8 @@ import {
   type ArSegFrameIdentity,
   type ArSegMask,
 } from "../src/lib/ar-seg-mask.ts";
+import { arSegMasksOverlap } from "../src/lib/ar-seg-mask-overlap.ts";
+import { getArSegMaskRunRectangles } from "../src/lib/ar-seg-projection.ts";
 
 function mask(): ArSegMask {
   return {
@@ -91,6 +93,50 @@ test("empty, malformed, outside-source and wrong-source masks provide no positiv
   ]) assert.equal(hasUsableArSegMask(invalid), false);
   assert.equal(hasUsableArSegMask(mask(), 999, 500), false);
   assert.equal(hasUsableArSegMask(mask(), 1000, 499), false);
+});
+
+test("letterbox首行格中心在画外时保留源图内的正面积证据", () => {
+  const data = new Uint8Array(128 * 44);
+  data[64] = 1;
+  const edge = createArSegMask({ width: 128, height: 44, data }, {
+    originalWidth: 1000, originalHeight: 333, inputSize: 512,
+    resizedWidth: 512, resizedHeight: 170, padLeft: 0, padTop: 171,
+    prototypeWidth: 128, prototypeHeight: 128,
+  });
+  assert.ok(edge);
+  assert.ok(edge.originY + edge.scaleY / 2 < 0);
+  assert.equal(hasUsableArSegMask(edge), true);
+  assert.equal(arSegMasksOverlap(edge, edge), true);
+  const rectangles = getArSegMaskRunRectangles(edge);
+  assert.equal(rectangles.length, 1);
+  assert.equal(rectangles[0].y, 0);
+  assert.ok(Math.abs(rectangles[0].height - 333 / 170) < 1e-12);
+});
+
+test("四侧屏边格按实际相交面积准入，纯画外和仅触边继续拒绝", () => {
+  const base: ArSegMask = {
+    width: 1, height: 1, data: new Uint8Array([1]),
+    originX: 50, originY: 50, scaleX: 8, scaleY: 8,
+    sourceWidth: 100, sourceHeight: 100,
+  };
+  for (const edge of [
+    { originX: -7 }, { originX: 99 }, { originY: -7 }, { originY: 99 },
+    { originX: -7, originY: -7 }, { originX: 99, originY: 99 },
+  ]) {
+    const clipped = { ...base, ...edge };
+    assert.equal(hasUsableArSegMask(clipped), true);
+    assert.equal(arSegMasksOverlap(clipped, clipped), true);
+    assert.equal(getArSegMaskRunRectangles(clipped).length, 1);
+  }
+  for (const edge of [
+    { originX: -8 }, { originX: 100 }, { originY: -8 }, { originY: 100 },
+    { originX: -9 }, { originY: 101 }, { originX: NaN }, { scaleY: Infinity },
+  ]) {
+    const outside = { ...base, ...edge };
+    assert.equal(hasUsableArSegMask(outside), false);
+    assert.equal(arSegMasksOverlap(outside, outside), false);
+    assert.deepEqual(getArSegMaskRunRectangles(outside), []);
+  }
 });
 
 test("copies every source identity field without inventing completion timestamps", () => {

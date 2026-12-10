@@ -1,7 +1,7 @@
 # 甲如美甲纹理正式模型目标
 
-更新日期：2026-12-07
-活动：已定位两端漏取与两侧外扩，206局部训练待准入
+更新日期：2026-12-10
+活动：固定颜色连续路径已关闭，转留图边缘判别准入
 发布门：PRODUCT HOLD
 
 ## 目标
@@ -21,12 +21,21 @@
 ## 当前状态
 
 - **正式质量与发布**：生产仍为 `nail-texture-seg-geometry64-browser-aa4-v2`、WASM；最新正式审计6/18门、releaseIdentity=null、decision=hold。固定634甲严格397通过、目标539，差142甲。[发布审计](../model/reports/nail-texture-release-audit-20261130-v1.json)、[634甲范围](../model/reports/native-roster-634-gap-20261130-v1/receipt.json)。
+
 - **冻结训练成员与目标**：78图503甲快照v2、504固定候选，全部development_train/trainingAllowed=true；保护身份/来源冲突0，536争议记录排除。[成员清单](../model/reports/pack-development-inputs-20261203-v2/manifest.json) SHA-256 `a83127dfc641a731f6e0266da188eacf55a2a29c0afa9c8acccda0653ae5ba51`。原JSON目标已恢复，旧TXT整数截断造成503甲各有1像素偏移；新缓存重新构造严格496、零误差425，ROI外真值与同图交叠0。[目标审计](../model/reports/pack-v2-truth-raster-provenance-20261204-v1/report.json) SHA-256 `3602246e3c7479a9b2720ac2621e45f8301b7d4e70897f051023afb8714ecc46`；[新缓存](../model/reports/pack-v2-canonical-truth-cache-20261204-v1/report.json) SHA-256 `04b28026d4a43d7225cfcde4a3873b70531817b8e4f5cafaf309b5726429b9f0`，run/verify `ok=true, identical=true`。来源独立与新留出另验，旧角色及全部消费保留。
-- **单图最好结果**：150f在1/86.jpg五甲遮罩及完整透明纹理严格5/5、平均Boundary IoU 0.98395070；漏alpha 0.36349369%、甲外alpha 0.00903416%，四参照逐甲五区零回退，148/149起点遮罩保护通过。[完整纹理](../model/reports/business86-safe-interval-150f-native-alpha-quality-20261204-v3/report.json) SHA-256 `d2610974585b236a5c8978c4cc35f159183970661f11af737a0190acedfd3b01`，范围为单张开发训练图。
-- **最新训练结果**：第205项完成1008步，与第200项配对，完整503甲严格0→0，平均边界重叠0.129783→0.136140，最大单甲回退0.165588。外扩少359017像素，甲内漏取多101649像素，空候选仍误取9871像素。关闭全局背景加权路线。[完整评分](../model/reports/native-bgweight205-paired-20261207-v3/quality.json) SHA-256 `ef9a6b02e209d86af01c2cdc287440dc330a9d5596fb6dddeee59749853067ab`。
-- **残差与纹理方向**：200与205共同外扩在距甲缘大于2至8像素的两侧最集中，每单位网格边长1.92–2.05像素；两端0–2像素的漏取在各73/78张原图上增加。205中与真值完全脱离的碎片仅3281像素，占外扩约0.19%。[分区距离报告](../model/reports/native205-edge-distance-20261207-v1/report.json) SHA-256 29aba9d86e1010a1c4afb2193f2196129751ad0e0caea0f786c185ca284897e8。有方向审核5甲，其余498甲仅使用无向两端。
-- **次数与预算**：累计完成205项，确认274209次更新，另有历史最多1次未确认。205继承4前向/4反向准入，新增1008次更新及504候选末评，独立复算逐字节一致。[预算账本](../model/reports/model-adjustments-205-bgweight-paired-20261207-v3/report.json)。
+
+- **次数与预算**：累计226项实际调整、323809次确认更新，历史最多1次未确认。第224/225/226项各新增1008更新，合计4550前向/3037反向/3024更新（含226首版预检2前向/1反向/0更新失败）；容量及幅度对照另计1011前向、0网络反向/更新。特征读出诊断另2前向/2反向/0更新。三项各4次纯张量导数控制，RAW损失方向诊断另12次纯张量反向。对照均复用已验收的同配方臂，无重复消费；全部历史失败保持。[当前账本](../model/reports/model-adjustments-226-focused-grid-learning-20261210-v2/report.json)、[第226结项](../model/reports/native226-focused-grid-learning-20261210-v2/session-outcome.json)。无受保护角色回训、无生产切换。
+
+- **当前模型训练结果**：第224项SmoothL1监督完整38/503，较同配方17新增21、零丢失，但相对219原39丢失1；原质量门失败。第225项逐甲固定归一化二次损失，零点梯度范数与224匹配，其余配方相同；严格36/503、0新增/丢失2，平均Boundary IoU 0.20360947，差−0.00072918、p=0.347078，最大回退0.06757667，空0，关闭。第226项只把顺序改为固定困难105与真实空504交替，各曝光504次、总1008更新；困难甲Boundary IoU 0.31201383仍未严格通过，二次误差仅减36.92%，完整12/503、原对照丢失24、最大回退0.58444136，空0，局部和完整门均失败。两项全部504终评与一次独立评分、原54参数保真通过；均未进入透明纹理或发布晋升。[第225质量](../model/reports/native225-normalized-grid-quadratic-20261210-v1/quality.json) SHA-256 `ec9b2ed476b79e27e75262c3b406b7a4b848c9728842fbd6d29003a8ed8cfbdf`、[第226质量](../model/reports/native226-focused-grid-learning-20261210-v2/quality.json) SHA-256 `264c78978528d4c2d9835ac345a331390d017d33baa72919686c3dd29c4877b8`、[第226独立复算](../model/reports/native226-focused-grid-learning-20261210-v2/verification.json)、[固定学习门](../model/reports/native226-focused-grid-learning-20261210-v2/learning-probe.json)。
+
+- **当前局部小试**：219原模型完整39/503；去片填洞使训练56/56、完整56/503，其余447甲仍0通过、最大回退0.065985，全局拓扑接入关闭。固定九图56甲原尺寸及羽化1，再加旋转前pad2和4×4采样，纹理严格56/56保持、平均Boundary IoU 0.94693054，1改善/0回退/55不变，原通过零丢失；漏像素2400、甲外2404。56枚四边透明、硬跳0；2张完整纹理实看保留主体/花纹/装饰，局部细阶梯仍在。58份新alpha完整评分及一次独立复算、56份PNG回投保真通过；全量收尾因查看清单触发文件数上限而exit1，失败保留、质量复算已完成。336次提取确认，早期成本最多5次未确认；新证据约6.38MiB，输入零复制、模型/更新/调整0。两图五甲桌面P95 1514.0/1115.1ms，完整流程和真机待验。[完整56甲评分](../model/reports/native219-area-full-20261208-v2/report.json) SHA-256 `f553d97e79d6d807e2e7ce24f22d484d68a450b0b19095adcdeb777f4eccd6c9`、[一次独立复算](../model/reports/native219-area-full-20261208-v2/verification.json)、[质量与资源结项](../.tmp/native219-area-session-20261208-v1/session-outcome.json)、[成本核验](../model/reports/native219-area-cost-20261208-v2/verification.json)。
+
+- **数值准入与边界依据**：全ROI64的CPU/ORT/CUDA完整3024次非零前向、WASM完整1008次前向及学得初始/梯度准入均已通过，范围仅为数值、资源与不变性。第222项两臂严格均0/503、相对219原39通过全部丢失，旧误记已纠正；503甲四区误差守恒、输入存在区分信号，不能据此断言网络可学。5×5、17×17及粗mask距离提示分支已关闭；无向端点没有甲根/甲尖语义标签。[数值](../model/reports/native222-global-roi-numeric-admission-20261210-v6/verification.json)、[WASM](../model/reports/native222-global-roi-wasm-admission-20261210-v5/verification.json)、[学得准入](../model/reports/native222-global-roi-learned-admission-20261210-v3/verification.json)、[分区依据](../model/reports/native222-region-reachability-20261210-v2/report.json)。
+
+- **当前容量与学习依据**：219原输出加自由64网格，±128真值依赖构造严格503/503、平均Boundary IoU 0.99501053，零回退/原39零丢失、空0，完整独立评分通过；不代表网络或泛化成绩。第224项网格目标误差441甲增大，第225项真实二次目标误差相对零点365甲增大、相对224对照421甲增大；改善与边界同实例相关但不能证明因果。第226项困难105预测节点已达77.33235，方向余弦0.67413；即使用真值求最优非负整体倍率0.69773，仍剩零点目标能量54.55%的方向误差，不能再以“输出幅度小”解释失败或盲目放大。该最优倍率仅误差分解，未生成新mask或晋升结果。三张完整源图共14甲新预测已实看，侧缘/端点偏移、甲内孔与碎条仍在，未确认新标注问题。[完整容量](../model/reports/native224-full-free128-capacity-20261210-v1/report.json) SHA-256 `89e288193648dfc5872c6e2a00d35266aabd03b9c7ee2ac6403bc2b750769220`、[225分区与拟合](../model/reports/native225-result-analysis-20261210-v1/report.json)、[完整方向分解](../model/reports/native226-direction-analysis-20261210-v1/report.json)、[集中学习整图](../model/reports/native226-focused-visual-20261210-v1/report.json)。 零更新固定105/504现有输出保真、全部92权重不变及38个分支参数有限梯度通过；冻结已学8通道特征后，用全部4096位置重求9参数线性输出头，105最优仍有53.58%目标能量残差，独立QR与SVD结果一致，仅支持该快照末端读出能力有限，不能当完整网络或像素质量上限。[特征诊断](../model/reports/native226-feature-readout-20261210-v1/report.json) SHA-256 `834343a503586024290bf92c73277a7fb9e7729093d64614d00a9c8e7669b44a`、[独立读回](../model/reports/native226-feature-readout-20261210-v1/verification.json)。
+
+共同错边278486条法线上，零移动/独立颜色峰/连续路径的平均距离为6.74/7.14/6.96像素；连续路径仅37/78图优于零移动。原通过39甲的共同错边子集为5.43/5.07/4.77像素；真实空候选保持原记录。完整门失败，关闭固定颜色路径。[连续路径诊断](../model/reports/native226-contour-path-20261210-v1/report.json) SHA-256 `25b715f27de50ef7a63d5eaf83b4babd656466c42790cf97c6dcf768e7baeac7`。
 
 ## 下一步计划
 
-预注册206局部边界训练：沿用200的初始化、原序、优化器、学习率及1008步预算。训练损失保留75%的200原损失，另25%等分给两端向内0–2像素真值正例与两侧向外大于2至8像素真值负例；某区域为空时将该项份额归还原损失，空候选沿用200。分区只用于训练监督。先验像素身份、损失和梯度、空候选、存储预算；通过后小规模训练，全504候选固定末评并独立复算，与200配对，保留原门槛。
+转向有监督的原图边缘判别。先在未按模型错误筛选的全量可采样法线上，构造推理时可见的多尺度内外颜色、纹理差和位移特征；核对原图分组隔离、重复像素及正负样本覆盖。准入后固定分组训练轻量候选排序器，对留图同时比较零移动和连续路径。整图收益、原通过保护与空候选均满足后再重建完整mask评分，否则关闭。

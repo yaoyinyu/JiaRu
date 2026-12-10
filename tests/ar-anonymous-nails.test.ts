@@ -134,6 +134,50 @@ test("predicted target collisions withhold both masks without dropping an unrela
   assert.equal(projected[0].instanceIndex, 2);
 });
 
+test("complementary visible masks retain both nails when only their outer bounds overlap", () => {
+  const shaped = (x: number, data: number[]): NailCoarseInstance => {
+    const sample = instance(x);
+    sample.mask = { ...sample.mask!, width: 3, height: 3, scaleX: 10, scaleY: 10,
+      data: new Uint8Array(data) };
+    sample.contour = data.flatMap((value, index) => {
+      if (!value) return [];
+      const left = x + index % 3 * 10, top = 100 + Math.floor(index / 3) * 10;
+      return [[{ x: left, y: top }, { x: left + 10, y: top },
+        { x: left + 10, y: top + 10 }, { x: left, y: top + 10 }]];
+    });
+    return sample;
+  };
+  const upperLeft = [1, 1, 1, 1, 0, 0, 1, 0, 0];
+  const lowerRight = [0, 0, 0, 0, 0, 1, 0, 1, 1];
+  const first = response(1, [shaped(95, upperLeft), shaped(100, lowerRight), instance(300)]);
+  const a = advance(undefined, first)!;
+  const second = response(2, [shaped(100, upperLeft), shaped(100, lowerRight), instance(300)]);
+  const b = advance(a, second)!;
+  assert.deepEqual(b.targets.map(target => target.id), a.targets.map(target => target.id));
+  for (const contourEnabled of [false, true]) {
+    assert.deepEqual(renders(second, b, second, { contourEnabled }).map(item => item.instanceIndex), [0, 1, 2]);
+    const collisionFrame = { ...second, sequence: 3, mediaTime: 1.2, capturedAt: 1200 };
+    assert.deepEqual(renders(second, b, collisionFrame, { contourEnabled }).map(item => item.instanceIndex), [2]);
+    const expired = { ...collisionFrame, mediaTime: 1.251, capturedAt: 1251 };
+    assert.equal(renders(second, b, expired, { contourEnabled }).length, 0);
+  }
+  assert.equal(second.capturedAt, 1100);
+});
+
+test("a nail in an observed foreground gap stays separate from a surrounding mask", () => {
+  const ring = instance(100);
+  ring.mask = { ...ring.mask!, width: 3, height: 3, scaleX: 10, scaleY: 10,
+    data: new Uint8Array([1, 1, 1, 1, 0, 1, 1, 1, 1]) };
+  const center = instance(110, 110);
+  center.mask = { ...center.mask!, width: 1, height: 1, scaleX: 10, scaleY: 10,
+    data: new Uint8Array([1]) };
+  const first = response(1, [ring, center]);
+  const a = advance(undefined, first)!;
+  const second = response(2, [ring, center]);
+  const b = advance(a, second)!;
+  assert.deepEqual(renders(second, b).map(item => item.instanceIndex), [0, 1]);
+});
+
 test("missing paths and low scores never create target histories", () => {
   const first = response(1, [instance(100), { ...instance(300), score: .2 }, instance(500)]);
   const a = advance(undefined, first, { paths: new Map([[0, {} as Path2D], [1, {} as Path2D]]) })!;

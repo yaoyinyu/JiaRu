@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   computeFingerNailOrientation,
   computeHandDorsumNormal,
+  fingerJointPoints,
   NAIL_FACING_COS,
   type FingerJointPoints,
   type OrientationCoordinateScale,
@@ -50,6 +51,18 @@ function mapJoints(points: FingerJointPoints, map: (point: NailLandmark) => Nail
     mcp: points.mcp ? map(points.mcp) : undefined,
   };
 }
+
+test("四关节平滑使用同一时点的MCP，旧三关节调用仍可继承原MCP", () => {
+  const landmarks = openHand();
+  const distal = { tip: landmarks[12], dip: landmarks[11], pip: landmarks[10] };
+  assert.equal(fingerJointPoints(landmarks, 2, distal).mcp, landmarks[9]);
+  const smoothedMcp = { x: 0.4, y: 0.6, z: 0.02 };
+  const current = fingerJointPoints(landmarks, 2, { ...distal, mcp: smoothedMcp });
+  assert.equal(current.mcp, smoothedMcp);
+  assert.equal(current.tip, distal.tip);
+  assert.equal(current.dip, distal.dip);
+  assert.equal(current.pip, distal.pip);
+});
 
 test("手背法向符号随全局朝向定向", () => {
   const lm = openHand();
@@ -103,14 +116,26 @@ test("掌面伸直指：甲板背向镜头，隐藏", () => {
 });
 
 test("掌面回蜷（深度蜷曲、指尖回朝镜头）：先验渲染", () => {
+  const folded = { x: 0, y: .05, z: -Math.sqrt(3) * .05 };
   const fo = computeFingerNailOrientation(
-    joints({ x: 0, y: -0.1, z: 0 }, { x: 0, y: -0.05, z: -0.0866 }, { x: 0, y: -0.05, z: 0.0866 }),
+    joints(folded, folded, { x: 0, y: -.1, z: 0 }),
     { x: 0, y: 0, z: 1 },
     Z,
   );
   assert.ok(fo);
   assert.ok(fo.curl > 1.5);
   assert.equal(fo.facingCamera, true);
+});
+
+test("两关节角之和不代表甲板朝前：近段已倾斜的浅回蜷仍背向", () => {
+  const fo = computeFingerNailOrientation(
+    joints({ x: 0, y: -.1, z: 0 }, { x: 0, y: -.05, z: -.0866 }, { x: 0, y: -.05, z: .0866 }),
+    { x: 0, y: 0, z: 1 }, Z,
+  );
+  assert.ok(fo);
+  assert.ok(fo.curl > 1.5);
+  assert.equal(fo.facingCamera, false);
+  assert.equal(fo.edgeOn, false);
 });
 
 test("比耶蜷曲指（约90°侧缘）：edge-on 交佐证信号", () => {
@@ -149,6 +174,60 @@ test("仅PIP弯曲90°、DIP共线：侧缘仍保守保留", () => {
   near(fo.curl, Math.PI / 2);
   assert.equal(fo.facingCamera, false);
   assert.equal(fo.edgeOn, true);
+});
+
+test("指根前倾后继续屈指：法向随完整骨段朝镜头，保持垂直远段", () => {
+  const direction = (degrees: number) => {
+    const angle = degrees * Math.PI / 180;
+    return { x: 0, y: -Math.cos(angle) * .1, z: -Math.sin(angle) * .1 };
+  };
+  const fo = computeFingerNailOrientation(
+    joints(direction(120), direction(150), direction(60)),
+    { x: 0, y: 0, z: 1 }, Z,
+  );
+  assert.ok(fo);
+  nearVector(fo.nailNormal, { x: 0, y: -.5, z: -Math.sqrt(3) / 2 });
+  near(fo.curl, Math.PI / 2);
+  assert.equal(fo.facingCamera, true);
+  const distal = direction(150);
+  near(fo.nailNormal.x * distal.x + fo.nailNormal.y * distal.y + fo.nailNormal.z * distal.z, 0);
+
+  // 掌面伸直指仍背向；不因指根倾斜或有骨架就放行。
+  const straight = computeFingerNailOrientation(
+    joints(direction(60), direction(60), direction(60)), { x: 0, y: 0, z: 1 }, Z,
+  );
+  assert.ok(straight);
+  assert.equal(straight.facingCamera, false);
+  assert.equal(straight.edgeOn, false);
+});
+
+test("近段平行掌面法向时保留未知，避免用退化投影硬判朝向", () => {
+  for (const x of [0, 1e-12]) {
+    assert.equal(computeFingerNailOrientation(
+      joints({ x: 0, y: .1, z: 0 }, { x: 0, y: .1, z: 0 }, { x, y: 0, z: .1 }),
+      { x: 0, y: 0, z: 1 }, Z,
+    ), null);
+  }
+});
+
+test("真实屈指源帧：指根倾斜不能把仍需像素佐证的侧缘硬判背向", () => {
+  // 完整运动源第177请求的同源平滑四关节，源图620×1080、cover画布812×992。
+  const points = {
+    tip: { x: .4688962398958704, y: .4409297684954968, z: -.12142465668713683 },
+    dip: { x: .48804027271629696, y: .39119442887821676, z: -.09929347244759071 },
+    pip: { x: .5425307968327436, y: .35687263890142723, z: -.05612070181619488 },
+    mcp: { x: .587909361667177, y: .4386401558800534, z: -.00719429233805838 },
+  };
+  const fo = computeFingerNailOrientation(points,
+    { x: .1323278201619803, y: .06043038946356467, z: .9893621763744864 },
+    { x: 812, y: 992, z: 811.9999999999999 });
+  assert.ok(fo);
+  assert.equal(fo.edgeOn, true);
+  assert.equal(fo.facingCamera, false);
+  const dx = (points.tip.x - points.dip.x) * 812;
+  const dy = (points.tip.y - points.dip.y) * 992;
+  const dz = (points.tip.z - points.dip.z) * 812;
+  near(fo.nailNormal.x * dx + fo.nailNormal.y * dy + fo.nailNormal.z * dz, 0);
 });
 
 test("PIP与DIP反向弯曲：法向旋转抵消，累计角仍保留两次关节运动", () => {
