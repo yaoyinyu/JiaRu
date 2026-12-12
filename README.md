@@ -2,7 +2,7 @@
 
 **Web 端美甲试色应用**：浏览器直接打开，上传照片试色、文字描述生成款式、或开启摄像头实时试戴。照片与摄像头帧默认留在本地处理。
 
-[![Next.js](https://img.shields.io/badge/Next.js-16.4.6-black?logo=next.js)](https://nextjs.org) [![React](https://img.shields.io/badge/React-19.2.4-61DAFB?logo=react)](https://react.dev) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript)](https://www.typescriptlang.org) [![Tailwind](https://img.shields.io/badge/Tailwind-4.x-06B6D4?logo=tailwindcss)](https://tailwindcss.com) ![whitepaper](https://img.shields.io/badge/whitepaper-v1.2.902-blue) ![business-model](https://img.shields.io/badge/business%20model-deployed-2ea043) ![completion](https://img.shields.io/badge/completion-PRODUCT%20HOLD-critical)
+[![Next.js](https://img.shields.io/badge/Next.js-16.4.6-black?logo=next.js)](https://nextjs.org) [![React](https://img.shields.io/badge/React-19.2.4-61DAFB?logo=react)](https://react.dev) [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript)](https://www.typescriptlang.org) [![Tailwind](https://img.shields.io/badge/Tailwind-4.x-06B6D4?logo=tailwindcss)](https://tailwindcss.com) ![whitepaper](https://img.shields.io/badge/whitepaper-v1.2.981-blue) ![business-model](https://img.shields.io/badge/business%20model-deployed-2ea043) ![completion](https://img.shields.io/badge/completion-PRODUCT%20HOLD-critical)
 
 <p align="center">
   <img src="public/nail-gallery/hero-hand.jpg" width="30%" alt="手部真实素材">
@@ -11,7 +11,7 @@
 </p>
 <p align="center"><sub>仓库内真实素材：手部参考图 · Seedream 灵感图（<code>public/nail-gallery/</code>）</sub></p>
 
-> 当前状态同步至技术白皮书 **v1.2.902（2026-12-10）**；模型质量与下一步以白皮书和当前 Goal 为准。逐轮实验与历史失败见 [`dev-log/`](dev-log/) 和 [`docs/archive/`](docs/archive/)。
+> 当前状态同步至技术白皮书 **v1.2.981（2026-12-12）**；模型质量与下一步以白皮书和当前 Goal 为准。逐轮实验与历史失败见 [`dev-log/`](dev-log/) 和 [`docs/archive/`](docs/archive/)。
 
 ---
 
@@ -133,7 +133,7 @@ npm.cmd run start
 | --- | --- | --- |
 | `npm.cmd run lint` | ESLint | 0 problems |
 | `npm.cmd run typecheck` / `typecheck:tests` | 产品 + 测试双 tsconfig | 通过 |
-| `npm.cmd run test` | 全量串行测试 | 1718项：1691过/26失败/1跳过；23项环境失败经61项定向复验闭合，余3项见12月2日日志 |
+| `npm.cmd run test` | 全量串行测试 | 2311项：2307过/3失败/1跳过；3项均为既有基线失败（`neu-toggle-contract` 1项、`applyPlacementAdjust` 2项），见11月24日与12月2日日志 |
 | `npm.cmd run test:ci` | 13 份独立产品 / 发布契约套件 | 已接入 CI |
 | `npx.cmd playwright test` | 登录资料、编辑器/AR及图库删除浏览器回归 | 本轮4份套件27/27通过；源码快照与AR并行变更记录见12月2日日志 |
 | `npm.cmd run audit:secrets` | 工作树高置信度凭据检查；`-- --staged`检查暂存区 | 仅输出位置和类型，支持提交前检查 |
@@ -161,7 +161,7 @@ CI（Windows runner）执行 `npm ci` → 双 typecheck → lint → `test:ci` �
 | `public/nail-textures/`、`public/nail-gallery/` | 5 套 × 5 指纹理、6 张灵感图（运行时必需资产） |
 | `model/` | 训练、数据治理、审核脚本与本地报告（数据、权重、产物不入库） |
 | `scripts/`、`tests/`、`e2e/` | 发布治理与安全检查脚本、单元/契约测试、Playwright业务回归 |
-| `docs/`、`dev-log/` | 白皮书与专项规则、146 篇按天日志（2026-06-21 至今） |
+| `docs/`、`dev-log/` | 白皮书与专项规则、148 篇按天日志（2026-06-21 至今） |
 
 仓库只跟踪可运行代码、测试、配置模板、运行时必需资产与必要说明；模型权重、数据集、审核截图、训练输出及可重建的机器报告留在本机并由 `.gitignore` 隔离。
 
@@ -233,7 +233,7 @@ copy .env.local.example .env.local
 | [UI 设计规范](docs/ui-design-spec.md) / [开发规范](docs/coding-standards.md) / [技术架构](docs/technical-architecture.md) | 设计令牌、代码约定与架构选型 |
 | [深色模式设计](docs/dark-mode-design.md) | 双主题视觉、自动适配、手动入口、保真与验收范围 |
 | `docs/archive/` | 实验历史、历史变更、数据集契约史、[原生精度复验历史](docs/archive/whitepaper-native-precision-history.md) 九份归档，只增不改写 |
-| [`dev-log/`](dev-log/) | 146 篇按天日志；白皮书实质变更以「白皮书 v1.2.x」标记并入当日日志 |
+| [`dev-log/`](dev-log/) | 148 篇按天日志；白皮书实质变更以「白皮书 v1.2.x」标记并入当日日志 |
 
 全仓检索默认排除 `docs/archive/`；当前事实查白皮书与 Goal，历史证据按归档头部编号指向查找。
 

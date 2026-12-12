@@ -25,6 +25,7 @@ function harness(options: {
   inferenceError?: boolean; canvasError?: boolean; warmupError?: boolean; unavailable?: boolean;
   contour?: boolean; sourceCrop?: ArSegSourceCrop;
   threadsEnabled?: boolean; isolated?: boolean; hardwareConcurrency?: number;
+  webgpuEnabled?: boolean;
 } = {}) {
   const responses: ArSegKeyframeResponse[] = [];
   const ready: ArSegWorkerReady[] = [];
@@ -38,6 +39,7 @@ function harness(options: {
   const inputFrames: { width: number; height: number; data: Uint8ClampedArray }[] = [];
   const ort = { env: { wasm: { numThreads: 1 } } };
   const initializationThreads: number[] = [];
+  const backendPreferences: ((readonly ("webgpu" | "wasm")[]) | undefined)[] = [];
   const contourOptions: (boolean | undefined)[] = [];
   const result: StageACoarseResult = {
     available: true, elapsedMs: 12, warnings: [],
@@ -92,16 +94,19 @@ function harness(options: {
   runInNewContext(workerSource, {
     exports: {}, self: selfMock, OffscreenCanvas: SyntheticCanvas,
     process: { env: { NEXT_PUBLIC_AR_SEG_CONTOUR: options.contour ? "1" : undefined,
-      NEXT_PUBLIC_AR_SEG_THREADS: options.threadsEnabled ? "1" : undefined } },
+      NEXT_PUBLIC_AR_SEG_THREADS: options.threadsEnabled ? "1" : undefined,
+      NEXT_PUBLIC_AR_SEG_WEBGPU: options.webgpuEnabled ? "1" : undefined } },
     require(specifier: string) {
       if (specifier === "onnxruntime-web/wasm") return ort;
       if (specifier === "@/lib/ar-seg-mask") return { copyArSegFrameIdentity, isArSegFrameIdentityValid };
       if (specifier === "@/lib/ar-seg-crop") return { isArSegSourceCropValid, mapArSegCropInstancesToSource };
       if (specifier === "@/lib/nail-texture-recognition/model-runtime") return {
-        async getNailTextureModelRuntime() {
+        async getNailTextureModelRuntime(_manifestUrl?: string,
+          runtimeOptions?: { backendPreferences?: readonly ("webgpu" | "wasm")[] }) {
           initializationThreads.push(ort.env.wasm.numThreads);
+          backendPreferences.push(runtimeOptions?.backendPreferences);
           if (options.warmupError) throw Error("synthetic_warmup_failure");
-          return { available: !options.unavailable };
+          return { available: !options.unavailable, backend: options.webgpuEnabled ? "webgpu" : "wasm" };
         },
       };
       if (specifier === "@/lib/nail-texture-recognition/stage-a-coarse") return {
@@ -128,7 +133,7 @@ function harness(options: {
     } as unknown as ImageBitmap,
   };
   return {
-    request, responses, ready, raw, outputData, result, contourOptions, initializationThreads, inputFrames,
+    request, responses, ready, raw, outputData, result, contourOptions, initializationThreads, backendPreferences, inputFrames,
     warmup: () => selfMock.onmessage({ data: { type: "warmup" } }),
     send: () => selfMock.onmessage({ data: request }),
     sendFrame: (width: number, height: number, pixels: Uint8ClampedArray) => selfMock.onmessage({ data: {
@@ -157,7 +162,9 @@ test("contour is opt-in and composes with RAW capture without altering the sourc
 test("model warmup loads without consuming a source frame or running inference", async () => {
   const worker = harness();
   await worker.warmup();
-  assert.deepEqual(worker.ready.map(item => ({ ...item })), [{ type: "ready", available: true, threads: 1 }]);
+  assert.deepEqual(worker.ready.map(item => ({ ...item })), [{
+    type: "ready", available: true, threads: 1, backend: "wasm",
+  }]);
   assert.equal(worker.responses.length, 0);
   assert.equal(worker.inferenceCalls, 0);
   assert.equal(worker.closeCalls, 0);
@@ -180,6 +187,18 @@ test("isolated segmentation opts into two threads before model creation and pres
     assert.equal(worker.inferenceCalls, 1);
     assert.equal(worker.closeCalls, 1);
     assert.deepEqual(copyArSegFrameIdentity(worker.responses[0]), copyArSegFrameIdentity(worker.request));
+  }
+});
+
+test("WebGPU segmentation is opt-in and keeps WASM as a fallback", async () => {
+  for (const enabled of [false, true]) {
+    const worker = harness({ webgpuEnabled: enabled, threadsEnabled: true, isolated: true });
+    await worker.warmup();
+    assert.deepEqual(worker.backendPreferences.map(value => value ? [...value] : value), [
+      enabled ? ["webgpu", "wasm"] : undefined,
+    ]);
+    assert.equal(worker.ready[0].backend, enabled ? "webgpu" : "wasm");
+    assert.equal(worker.inferenceCalls, 0);
   }
 });
 

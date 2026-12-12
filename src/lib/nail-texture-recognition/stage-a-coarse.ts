@@ -46,7 +46,12 @@ export interface ArSegKeyframeRequest extends ArSegFrameIdentity {
 }
 
 export type ArSegWorkerRequest = ArSegKeyframeRequest | { type: "warmup" };
-export interface ArSegWorkerReady { type: "ready"; available: boolean; threads?: number }
+export interface ArSegWorkerReady {
+  type: "ready";
+  available: boolean;
+  threads?: number;
+  backend?: "webgpu" | "wasm" | "fallback";
+}
 export interface ArSegWorkerBooted { type: "booted" }
 export interface ArSegWorkerRaw {
   type: "raw";

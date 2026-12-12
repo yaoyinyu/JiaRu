@@ -37,6 +37,7 @@
     "node_modules",
     "scripts",
     "model/training",
+    "model/experiments",
     "model/reviews",
     "model/reports",
     "output",

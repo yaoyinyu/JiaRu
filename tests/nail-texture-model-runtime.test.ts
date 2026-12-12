@@ -456,6 +456,57 @@ test("model runtime retries wasm when webgpu session initialization fails", asyn
   }
 });
 
+test("runtime backend override is isolated from the deployed manifest preference cache", async () => {
+  resetNailTextureModelRuntimeCache();
+  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const originalFetch = globalThis.fetch;
+  const attemptedProviders: string[][] = [];
+  const manifestUrl = "https://example.com/models/nail-texture-seg/override/manifest.json";
+
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      location: { href: "https://example.com/ar-tryon" },
+      ort: { InferenceSession: { create: async (_url: string, options?: { executionProviders?: string[] }) => {
+        attemptedProviders.push(options?.executionProviders ?? []);
+        return { inputNames: ["images"], outputNames: ["output0"] };
+      } } },
+    },
+  });
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { gpu: {} },
+  });
+  globalThis.fetch = (async () => ({
+    ok: true,
+    json: async () => ({
+      version: "nail-texture-seg-wasm-manifest",
+      inputSize: 512,
+      task: "segment",
+      backendPreferences: ["wasm"],
+      modelFile: "nail-texture-seg.onnx",
+      labels: ["nail_texture"],
+    }),
+  })) as unknown as typeof fetch;
+
+  try {
+    const defaultRuntime = await getNailTextureModelRuntime(manifestUrl);
+    const candidateRuntime = await getNailTextureModelRuntime(manifestUrl, {
+      backendPreferences: ["webgpu", "wasm"],
+    });
+    assert.equal(defaultRuntime.backend, "wasm");
+    assert.equal(candidateRuntime.backend, "webgpu");
+    assert.notStrictEqual(defaultRuntime, candidateRuntime);
+    assert.deepEqual(attemptedProviders, [["wasm"], ["webgpu", "wasm"]]);
+  } finally {
+    resetNailTextureModelRuntimeCache();
+    globalThis.fetch = originalFetch;
+    restoreGlobalProperty("window", windowDescriptor);
+    restoreGlobalProperty("navigator", navigatorDescriptor);
+  }
+});
+
 test("execution providers follow backend preference", () => {
   assert.deepEqual(resolveOrtExecutionProviders("webgpu"), ["webgpu", "wasm"]);
   assert.deepEqual(resolveOrtExecutionProviders("wasm"), ["wasm"]);

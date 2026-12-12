@@ -38,15 +38,25 @@ self.onmessage = async (event: MessageEvent<ArSegWorkerRequest>) => {
   if ("type" in request && request.type === "warmup") {
     let available = false;
     let threads = 1;
+    let backend: "webgpu" | "wasm" | "fallback" = "fallback";
+    const runtimeOptions = process.env.NEXT_PUBLIC_AR_SEG_WEBGPU === "1"
+      ? { backendPreferences: ["webgpu", "wasm"] as const }
+      : {};
     try {
       if (process.env.NEXT_PUBLIC_AR_SEG_THREADS === "1" && self.crossOriginIsolated) {
         const ort = await import("onnxruntime-web/wasm");
         ort.env.wasm.numThreads = Math.min(2, Math.max(1, (self.navigator.hardwareConcurrency || 2) - 1));
-        available = (await getNailTextureModelRuntime()).available;
+        const runtime = await getNailTextureModelRuntime(undefined, runtimeOptions);
+        available = runtime.available;
+        backend = runtime.backend;
         threads = ort.env.wasm.numThreads;
-      } else available = (await getNailTextureModelRuntime()).available;
+      } else {
+        const runtime = await getNailTextureModelRuntime(undefined, runtimeOptions);
+        available = runtime.available;
+        backend = runtime.backend;
+      }
     } catch { /* ready reports failure */ }
-    self.postMessage({ type: "ready", available, threads });
+    self.postMessage({ type: "ready", available, threads, backend });
     return;
   }
   if (!("imageBitmap" in request)) return;

@@ -360,9 +360,15 @@ export async function loadNailTextureModelManifest(
 }
 
 export async function getNailTextureModelRuntime(
-  manifestUrl = "/models/nail-texture-seg/manifest.json"
+  manifestUrl = "/models/nail-texture-seg/manifest.json",
+  options: { backendPreferences?: readonly Exclude<NailTextureModelBackend, "fallback">[] } = {},
 ): Promise<NailTextureModelRuntime> {
-  const cacheKey = manifestUrl;
+  const backendOverride = options.backendPreferences?.length
+    ? [...new Set(options.backendPreferences)]
+    : undefined;
+  const cacheKey = backendOverride
+    ? `${manifestUrl}::backends=${backendOverride.join(",")}`
+    : manifestUrl;
   let cached = runtimeCache.get(cacheKey);
   if (!cached) {
     cached = (async () => {
@@ -382,7 +388,7 @@ export async function getNailTextureModelRuntime(
       const hasWebGpu = typeof navigator !== "undefined" && typeof navigator.gpu !== "undefined";
       const modelUrl = resolveModelUrl(manifest, manifestUrl);
       const warnings: string[] = [];
-      const candidates = getBackendCandidates(manifest.backendPreferences, hasWebGpu);
+      const candidates = getBackendCandidates(backendOverride ?? manifest.backendPreferences, hasWebGpu);
 
       for (const backend of candidates) {
         const ort = await loadOrtModule(backend);

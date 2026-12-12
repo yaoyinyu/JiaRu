@@ -100,6 +100,8 @@ import {
 } from "@/lib/ar-seg-keyframe";
 import { getArSegHandCrop, type ArSegSourceCrop } from "@/lib/ar-seg-crop";
 import { getArSegMaskProjection, getArSegMaskRunRectangles } from "@/lib/ar-seg-projection";
+import { createArImageMotionFrameBridge } from "@/lib/ar-image-motion-frame-bridge";
+import type { ArImageMotionRegion } from "@/lib/ar-image-motion-worker";
 import { getArSegProjectionConflicts } from "@/lib/ar-seg-projection-conflicts";
 import { traceArSegContour } from "@/lib/ar-seg-contour";
 import { canRedrawArSegEvidence } from "@/lib/ar-seg-redraw";
@@ -156,6 +158,8 @@ const THUMB_FLEXION_ENABLED = SEG_FUSION_ENABLED && process.env.NEXT_PUBLIC_AR_T
 const SEG_PHYSICAL_WIDTH_ENABLED = SEG_FUSION_ENABLED && process.env.NEXT_PUBLIC_AR_SEG_PHYSICAL_WIDTH === "1";
 const SEG_HAND_CROP_ENABLED = process.env.NEXT_PUBLIC_AR_SEG_HAND_CROP === "1";
 const SEG_CONTOUR_ENABLED = process.env.NEXT_PUBLIC_AR_SEG_CONTOUR === "1";
+// 源帧图像运动仅作隔离候选；默认关闭，未通过完整真值与150ms链路前不改变绘制。
+const IMAGE_MOTION_ENABLED = SEG_FUSION_ENABLED && process.env.NEXT_PUBLIC_AR_IMAGE_MOTION === "1";
 // 单请求在途；回包后取下一实际新帧，避免固定等待耗尽遮罩剩余寿命。
 const SEG_KEYFRAME_INTERVAL_MS = 0;
 
@@ -1405,6 +1409,9 @@ export function ArView({
     const video = videoElement;
     const session = createArCameraSession(video);
     const { signal } = session;
+    const imageMotionBridge = IMAGE_MOTION_ENABLED
+      ? createArImageMotionFrameBridge({ enabled: true, signal })
+      : undefined;
     const probeParameters = window.location.hostname === "localhost" &&
       (process.env.NODE_ENV === "development" || process.env.NEXT_PUBLIC_AR_WORKER_CANDIDATE === "1" || SEG_FUSION_ENABLED)
       ? new URLSearchParams(window.location.search)
@@ -1482,6 +1489,60 @@ export function ArView({
       response?: ArSegKeyframeResponse;
       timer?: ReturnType<typeof setTimeout>;
     } | undefined;
+    let motionCaptureCanvas: HTMLCanvasElement | undefined;
+
+    function motionFrameIdentity(frame: ArVideoFrame): ArSegFrameIdentity {
+      const rect = video.getBoundingClientRect();
+      return { sessionEpoch: trackingEpoch, sequence: frame.sequence, mediaTime: frame.mediaTime,
+        capturedAt: frame.observedAt, sourceWidth: frame.width, sourceHeight: frame.height,
+        layoutKey: `${Math.round(rect.width)}:${Math.round(rect.height)}:${frame.width}:${frame.height}` };
+    }
+
+    function captureMotionPixels(source: CanvasImageSource, frame: ArVideoFrame): Uint8ClampedArray | undefined {
+      if (!IMAGE_MOTION_ENABLED || signal.aborted) return undefined;
+      try {
+        const capture = motionCaptureCanvas ?? (motionCaptureCanvas = document.createElement("canvas"));
+        capture.width = frame.width; capture.height = frame.height;
+        const context = capture.getContext("2d", { willReadFrequently: true });
+        if (!context) return undefined;
+        context.drawImage(source, 0, 0, frame.width, frame.height);
+        return new Uint8ClampedArray(context.getImageData(0, 0, frame.width, frame.height).data);
+      } catch { return undefined; }
+    }
+
+    function motionRegion(target: ArSegFingerTarget, frame: ArSegFrameIdentity): ArImageMotionRegion {
+      const tipX = target.tip.x * frame.sourceWidth, tipY = target.tip.y * frame.sourceHeight;
+      const baseX = target.base.x * frame.sourceWidth, baseY = target.base.y * frame.sourceHeight;
+      const length = Math.max(24, Math.min(128, Math.hypot(tipX - baseX, tipY - baseY) * 3));
+      return { key: `${target.bindingId}:${target.fingerId}`, bounds: {
+        x: Math.max(0, Math.min(frame.sourceWidth - length, tipX - length * 0.65)),
+        y: Math.max(0, Math.min(frame.sourceHeight - length, tipY - length * 0.65)),
+        width: Math.min(length, frame.sourceWidth), height: Math.min(length, frame.sourceHeight),
+      } };
+    }
+
+    function captureMotionSource(source: CanvasImageSource, frame: ArVideoFrame, captureSourceCandidate = false) {
+      if (!IMAGE_MOTION_ENABLED || !imageMotionBridge) return;
+      const identity = motionFrameIdentity(frame);
+      imageMotionBridge.observe(identity);
+      // 没有待准备的分割源、也没有在途匹配时，只登记身份，不读回整帧像素。
+      if (!captureSourceCandidate && !imageMotionBridge.preparedSource) return;
+      const rgba = captureMotionPixels(source, frame); if (!rgba) return;
+      if (imageMotionBridge.capture(identity, rgba)) {
+        if (imageMotionBridge.preparedSource) {
+          void imageMotionBridge.estimate(identity).then(result => {
+            if (result.ok) window.dispatchEvent(new CustomEvent("jiaru:ar-image-motion-estimated", { detail: result }));
+          });
+        }
+      }
+    }
+
+    function prepareMotionSource(frame: ArSegFrameIdentity, targets: readonly ArSegFingerTarget[]) {
+      if (!IMAGE_MOTION_ENABLED || !imageMotionBridge || !targets.length) return;
+      const regions = targets.filter(target => !target.backFacing).map(target => motionRegion(target, frame));
+      if (!regions.length) return;
+      void imageMotionBridge.prepare(frame, regions);
+    }
     let lightSampler: ReturnType<typeof createArLightSampler> | undefined;
     function closeMaterialPipeline() {
       deferredCpuMaterialRef.current?.jobs.clear();
@@ -1539,6 +1600,7 @@ export function ArView({
     const canvas = cref.current;
     let workerOverlayPainted = false;
     session.own(() => {
+      imageMotionBridge?.close();
       clearTimeout(overlayTimer);
       closeMaterialPipeline();
       resetTrackingGeometry();
@@ -1599,6 +1661,12 @@ export function ArView({
 
     function resetTrackingGeometry(preserveHandBindings = false) {
       latestTrackedResult = undefined;
+      if (typeof imageMotionBridge !== "undefined") imageMotionBridge.reset();
+      if (typeof motionCaptureCanvas !== "undefined" && motionCaptureCanvas) {
+        motionCaptureCanvas.width = 0;
+        motionCaptureCanvas.height = 0;
+        motionCaptureCanvas = undefined;
+      }
       trackingEpoch++;
       lastSourceFrameAt = -Infinity;
       lastHandBboxAtRef.current = Number.NEGATIVE_INFINITY;
@@ -2299,6 +2367,9 @@ export function ArView({
             return { ...target, ...(foreshortened ? { foreshortened } : {}),
               backFacing: sameSourcePose && isArFingerPoseBackFacing(finger) };
           }) : [];
+          if (SEG_FUSION_ENABLED && typeof IMAGE_MOTION_ENABLED !== "undefined" && IMAGE_MOTION_ENABLED) {
+            prepareMotionSource(currentSegFrame, segTargets);
+          }
           if (!repaint && pendingSeg?.identity.sessionEpoch === trackingEpoch && pendingSeg.identity.sequence === frame.sequence &&
               pendingSeg.identity.mediaTime === frame.mediaTime) {
             pendingSeg.targets = segTargets;
@@ -2712,6 +2783,9 @@ export function ArView({
                   snapshot = undefined;
                 }
               }
+              if (typeof IMAGE_MOTION_ENABLED !== "undefined" && IMAGE_MOTION_ENABLED) {
+                captureMotionSource(input, frame, needsSegSnapshot);
+              }
               legacyTrackingTask = tracker.send({ image: input as HTMLVideoElement });
               // 先送本帧跟踪，再重建上一帧排队的一指材质；结果绘制共享该帧预算。
               if (HANDS_MATERIAL_WORKER_ENABLED) rebuildHandsFallbackMaterial(frame);
@@ -2913,6 +2987,12 @@ export function ArView({
             const configuration = configurationRevision;
             let result: Awaited<ReturnType<typeof tracker.track>>;
             try {
+              if (typeof IMAGE_MOTION_ENABLED !== "undefined" && IMAGE_MOTION_ENABLED) {
+                const captureSourceCandidate = SEG_FUSION_ENABLED && shouldScheduleKeyframe(
+                  performance.now(), lastSegKeyframeAt, SEG_KEYFRAME_INTERVAL_MS, !!pendingSeg,
+                );
+                captureMotionSource(frame.image, frame, captureSourceCandidate);
+              }
               captureSegKeyframe(frame.image, frame);
               const tracking = tracker.track(frame);
               // 先提交唯一在途的跟踪帧，再让上一帧所需的 CPU 材质与推理重叠。

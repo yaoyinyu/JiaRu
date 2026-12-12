@@ -184,3 +184,6 @@ design/consumer-v1/assets/*.png
 
 # Ultralytics 训练在本项目根目录生成的本地运行产物（设置与持久化缓存）
 /Ultralytics/
+
+# 本地 Python 依赖下载缓存
+/work/pip-cache/
